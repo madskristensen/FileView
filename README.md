@@ -62,14 +62,14 @@ file live again?" for the files Solution Explorer never showed you.
 Plain text matches anywhere in a file or folder name. Add a wildcard and the
 query becomes a glob instead:
 
-| Query | Matches |
-| --- | --- |
-| `widget` | any name containing "widget" |
-| `*.csproj` | every project file |
-| `a?.cs` | `a1.cs` but not `a12.cs` |
-| `src/*.cs` | C# files directly inside a `src` folder |
-| `src/**/*.cs` | C# files anywhere below `src` |
-| `deep/widget` | paths containing "deep/widget" |
+| Query         | Matches                                 |
+| ------------- | --------------------------------------- |
+| `widget`      | any name containing "widget"            |
+| `*.csproj`    | every project file                      |
+| `a?.cs`       | `a1.cs` but not `a12.cs`                |
+| `src/*.cs`    | C# files directly inside a `src` folder |
+| `src/**/*.cs` | C# files anywhere below `src`           |
+| `deep/widget` | paths containing "deep/widget"          |
 
 `*` matches any characters, `?` matches exactly one, and `**` crosses folder
 boundaries. Queries with a `/` or `\` are matched against the path relative to
@@ -99,17 +99,17 @@ copy a file here and paste it into File Explorer - or the other way round.
 Renaming or deleting a file that is open in the editor closes the stale
 editor first, and reopens the file under its new name.
 
-| Shortcut | Action |
-| --- | --- |
-| `Enter` | Open the selected files |
-| `F2` | Rename |
-| `Delete` | Move to the Recycle Bin |
-| `Ctrl+X` | Cut |
-| `Ctrl+C` | Copy |
-| `Ctrl+V` | Paste into the selected folder |
-| `Ctrl+A` | Select everything visible |
-| `Shift+Up` / `Shift+Down` | Extend the selection |
-| `F5` | Refresh |
+| Shortcut                  | Action                         |
+| ------------------------- | ------------------------------ |
+| `Enter`                   | Open the selected files        |
+| `F2`                      | Rename                         |
+| `Delete`                  | Move to the Recycle Bin        |
+| `Ctrl+X`                  | Cut                            |
+| `Ctrl+C`                  | Copy                           |
+| `Ctrl+V`                  | Paste into the selected folder |
+| `Ctrl+A`                  | Select everything visible      |
+| `Shift+Up` / `Shift+Down` | Extend the selection           |
+| `F5`                      | Refresh                        |
 
 ## Work on more than one file at a time
 
