@@ -1,34 +1,13 @@
-{
+﻿{
   "$schema": "http://json.schemastore.org/vsix-publish",
-  "categories": [ "start pages" ],
+  "categories": [ "other" ],
   "private": false,
   "identity": {
-    "internalName": "StartScreen",
-    "tags": [ "start", "news" ]
+    "internalName": "FileView",
+    "tags": [ "files", "explorer", "git", "tool window", "filesystem" ]
   },
-  "assetFiles": [
-    {
-      "pathOnDisk": "art/context-menu.png",
-      "targetPath": "art/context-menu.png"
-    },
-    {
-      "pathOnDisk": "art/startscreen.png",
-      "targetPath": "art/startscreen.png"
-    },
-    {
-      "pathOnDisk": "art/tip.png",
-      "targetPath": "art/tip.png"
-    },
-    {
-      "pathOnDisk": "dev-hub.png",
-      "targetPath": "dev-hub.png"
-    },
-    {
-      "pathOnDisk": "art/suggested-extensions.png",
-      "targetPath": "art/suggested-extensions.png"
-    }
-  ],
+  "assetFiles": [],
   "overview": "README.md",
   "publisher": "MadsKristensen",
-  "repo": "https://github.com/madskristensen/StartScreen"
+  "repo": "https://github.com/madskristensen/FileView"
 }

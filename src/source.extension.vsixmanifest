@@ -2,10 +2,13 @@
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011" xmlns:d="http://schemas.microsoft.com/developer/vsx-schema-design/2011">
   <Metadata>
     <Identity Id="FileView.8401996c-040d-495b-9353-bf3074e92189" Version="1.0" Language="en-US" Publisher="Mads Kristensen" />
-    <DisplayName>FileView</DisplayName>
-    <Description>File system tree view of the solution or git repository root.</Description>
+    <DisplayName>File View</DisplayName>
+    <Description xml:space="preserve">Solution Explorer-style file tree of the solution or Git root, with search, multi-root folders, and drag-and-drop.</Description>
+    <MoreInfo>https://github.com/madskristensen/FileView</MoreInfo>
+    <License>LICENSE.txt</License>
     <Icon>Resources\Icon.png</Icon>
     <PreviewImage>Resources\Icon.png</PreviewImage>
+    <Tags>files;explorer;git;tool window;filesystem</Tags>
   </Metadata>
   <Installation>
     <InstallationTarget Id="Microsoft.VisualStudio.Community" Version="[17.0, 19.0)">
@@ -19,4 +22,3 @@
     <Asset Type="Microsoft.VisualStudio.VsPackage" d:Source="Project" d:ProjectName="%CurrentProject%" Path="|%CurrentProject%;PkgdefProjectOutputGroup|" />
   </Assets>
 </PackageManifest>
-

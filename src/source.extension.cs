@@ -8,11 +8,11 @@ namespace FileView
     internal sealed partial class Vsix
     {
         public const string Id = "FileView.8401996c-040d-495b-9353-bf3074e92189";
-        public const string Name = "FileView";
-        public const string Description = @"File system tree view of the solution or git repository root.";
+        public const string Name = "File View";
+        public const string Description = @"Solution Explorer-style file tree of the solution or Git root, with search, multi-root folders, and drag-and-drop.";
         public const string Language = "en-US";
         public const string Version = "1.0";
         public const string Author = "Mads Kristensen";
-        public const string Tags = "files;explorer;git;tool window";
+        public const string Tags = "files;explorer;git;tool window;filesystem";
     }
 }
