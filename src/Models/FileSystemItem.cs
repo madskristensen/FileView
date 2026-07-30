@@ -14,6 +14,7 @@ namespace FileView.Models
         private readonly IIconResolver? _iconResolver;
         private bool _isExpanded;
         private bool _isSelected;
+        private bool _isEditing;
         private bool _isVisible = true;
         private bool _childrenLoaded;
         private ImageMoniker _icon;
@@ -90,6 +91,16 @@ namespace FileView.Models
         {
             get => _isSelected;
             set => SetProperty(ref _isSelected, value);
+        }
+
+        /// <summary>
+        /// True while the user is typing a new name for this item. The tree template swaps the
+        /// label for an editable text box, which is how new files and renames are named.
+        /// </summary>
+        public bool IsEditing
+        {
+            get => _isEditing;
+            set => SetProperty(ref _isEditing, value);
         }
 
         public bool IsVisible

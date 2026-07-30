@@ -195,4 +195,100 @@ namespace FileView
             return Task.CompletedTask;
         }
     }
+
+    [Command(PackageIds.NewFileCommand)]
+    internal sealed class NewFileCommand : BaseCommand<NewFileCommand>
+    {
+        protected override void BeforeQueryStatus(EventArgs e)
+        {
+            Command.Enabled = FileViewCommandHelpers.Control?.TargetFolder is not null;
+        }
+
+        protected override async Task ExecuteAsync(OleMenuCmdEventArgs e)
+        {
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+
+            FileViewCommandHelpers.Control?.CreateNewItem(isDirectory: false);
+        }
+    }
+
+    [Command(PackageIds.NewFolderCommand)]
+    internal sealed class NewFolderCommand : BaseCommand<NewFolderCommand>
+    {
+        protected override void BeforeQueryStatus(EventArgs e)
+        {
+            Command.Enabled = FileViewCommandHelpers.Control?.TargetFolder is not null;
+        }
+
+        protected override async Task ExecuteAsync(OleMenuCmdEventArgs e)
+        {
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+
+            FileViewCommandHelpers.Control?.CreateNewItem(isDirectory: true);
+        }
+    }
+
+    [Command(PackageIds.RenameCommand)]
+    internal sealed class RenameCommand : BaseCommand<RenameCommand>
+    {
+        protected override void BeforeQueryStatus(EventArgs e)
+        {
+            Command.Enabled = FileViewCommandHelpers.Control is { CanRename: true };
+        }
+
+        protected override async Task ExecuteAsync(OleMenuCmdEventArgs e)
+        {
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+
+            FileViewCommandHelpers.Control?.BeginRename();
+        }
+    }
+
+    [Command(PackageIds.CutCommand)]
+    internal sealed class CutCommand : BaseCommand<CutCommand>
+    {
+        protected override void BeforeQueryStatus(EventArgs e)
+        {
+            Command.Enabled = FileViewCommandHelpers.GetTarget() is { IsRoot: false };
+        }
+
+        protected override async Task ExecuteAsync(OleMenuCmdEventArgs e)
+        {
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+
+            FileViewCommandHelpers.Control?.CutToClipboard();
+        }
+    }
+
+    [Command(PackageIds.CopyCommand)]
+    internal sealed class CopyCommand : BaseCommand<CopyCommand>
+    {
+        protected override void BeforeQueryStatus(EventArgs e)
+        {
+            Command.Enabled = FileViewCommandHelpers.GetTarget() is { IsRoot: false };
+        }
+
+        protected override async Task ExecuteAsync(OleMenuCmdEventArgs e)
+        {
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+
+            FileViewCommandHelpers.Control?.CopyToClipboard();
+        }
+    }
+
+    [Command(PackageIds.PasteCommand)]
+    internal sealed class PasteCommand : BaseCommand<PasteCommand>
+    {
+        protected override void BeforeQueryStatus(EventArgs e)
+        {
+            Command.Enabled = FileViewCommandHelpers.Control is { CanPaste: true };
+        }
+
+        protected override async Task ExecuteAsync(OleMenuCmdEventArgs e)
+        {
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+
+            FileViewCommandHelpers.Control?.PasteFromClipboard();
+        }
+    }
 }

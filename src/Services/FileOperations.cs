@@ -5,7 +5,9 @@ using System.Threading.Tasks;
 using System.Windows;
 using Community.VisualStudio.Toolkit;
 using FileView.Models;
+using Microsoft.VisualStudio;
 using Microsoft.VisualStudio.Shell;
+using Microsoft.VisualStudio.Shell.Interop;
 
 namespace FileView.Services
 {
@@ -146,6 +148,7 @@ namespace FileView.Services
 
             try
             {
+                await CloseOpenDocumentsAsync(item.FullPath);
                 SendToRecycleBin(item.FullPath);
                 item.Parent?.RefreshChildren();
                 return true;
@@ -156,6 +159,190 @@ namespace FileView.Services
                 await VS.MessageBox.ShowErrorAsync("File View", "Failed to delete: " + ex.Message);
                 return false;
             }
+        }
+
+        /// <summary>
+        /// Creates an empty file and returns its path. The caller supplies a name that is already
+        /// known to be free, so an existing file is never overwritten.
+        /// </summary>
+        public static string CreateFile(string directory, string name)
+        {
+            string path = Path.Combine(directory, name);
+
+            if (File.Exists(path) || Directory.Exists(path))
+            {
+                throw new IOException("'" + name + "' already exists in this folder.");
+            }
+
+            using (File.Create(path))
+            {
+            }
+
+            return path;
+        }
+
+        public static string CreateFolder(string directory, string name)
+        {
+            string path = Path.Combine(directory, name);
+
+            if (File.Exists(path) || Directory.Exists(path))
+            {
+                throw new IOException("'" + name + "' already exists in this folder.");
+            }
+
+            Directory.CreateDirectory(path);
+            return path;
+        }
+
+        /// <summary>
+        /// Renames a file or folder and returns the new path. Documents open in the editor are
+        /// closed first, otherwise Visual Studio keeps an editor bound to a path that no longer
+        /// exists; the renamed file is reopened afterwards.
+        /// </summary>
+        public static async Task<string?> RenameAsync(string path, string newName)
+        {
+            string? directory = Path.GetDirectoryName(PathHelper.TrimTrailingSeparator(path));
+            if (string.IsNullOrEmpty(directory))
+            {
+                return null;
+            }
+
+            string destination = Path.Combine(directory!, newName);
+
+            if (string.Equals(path, destination, StringComparison.Ordinal))
+            {
+                return path;
+            }
+
+            // A case-only rename resolves to the same entry, so the "already exists" guard has
+            // to ignore it.
+            bool caseOnlyRename = string.Equals(path, destination, StringComparison.OrdinalIgnoreCase);
+
+            if (!caseOnlyRename && (File.Exists(destination) || Directory.Exists(destination)))
+            {
+                await VS.MessageBox.ShowErrorAsync("File View", "'" + newName + "' already exists in this folder.");
+                return null;
+            }
+
+            try
+            {
+                bool wasOpen = await CloseOpenDocumentsAsync(path);
+
+                if (Directory.Exists(path))
+                {
+                    Directory.Move(path, destination);
+                }
+                else
+                {
+                    File.Move(path, destination);
+                }
+
+                if (wasOpen && File.Exists(destination))
+                {
+                    await VS.Documents.OpenAsync(destination);
+                }
+
+                return destination;
+            }
+            catch (Exception ex)
+            {
+                await ex.LogAsync();
+                await VS.MessageBox.ShowErrorAsync("File View", "Failed to rename: " + ex.Message);
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Closes any open editor for <paramref name="path"/> or, when it is a directory, for
+        /// anything beneath it. Returns true when at least one document was closed.
+        /// </summary>
+        public static async Task<bool> CloseOpenDocumentsAsync(string path)
+        {
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+
+            bool closedAny = false;
+
+            try
+            {
+                foreach (string open in GetOpenDocumentPaths())
+                {
+                    if (!string.Equals(open, path, StringComparison.OrdinalIgnoreCase)
+                        && !PathHelper.IsDescendantOrSelf(path, open))
+                    {
+                        continue;
+                    }
+
+                    if (VsShellUtilities.IsDocumentOpen(
+                            ServiceProvider.GlobalProvider,
+                            open,
+                            Guid.Empty,
+                            out _,
+                            out _,
+                            out IVsWindowFrame frame)
+                        && frame != null)
+                    {
+                        frame.CloseFrame((uint)__FRAMECLOSE.FRAMECLOSE_PromptSave);
+                        closedAny = true;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                await ex.LogAsync();
+            }
+
+            return closedAny;
+        }
+
+        private static IReadOnlyList<string> GetOpenDocumentPaths()
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+
+            var paths = new List<string>();
+
+            try
+            {
+                if (Package.GetGlobalService(typeof(SVsRunningDocumentTable)) is not IVsRunningDocumentTable rdt)
+                {
+                    return paths;
+                }
+
+                if (rdt.GetRunningDocumentsEnum(out IEnumRunningDocuments enumerator) != VSConstants.S_OK
+                    || enumerator is null)
+                {
+                    return paths;
+                }
+
+                var cookies = new uint[1];
+                while (enumerator.Next(1, cookies, out uint fetched) == VSConstants.S_OK && fetched == 1)
+                {
+                    int hr = rdt.GetDocumentInfo(
+                        cookies[0],
+                        out _,
+                        out _,
+                        out _,
+                        out string moniker,
+                        out _,
+                        out _,
+                        out IntPtr documentData);
+
+                    if (documentData != IntPtr.Zero)
+                    {
+                        Marshal.Release(documentData);
+                    }
+
+                    if (hr == VSConstants.S_OK && !string.IsNullOrEmpty(moniker))
+                    {
+                        paths.Add(moniker);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                ex.LogError();
+            }
+
+            return paths;
         }
 
         public static void Move(string sourcePath, string destinationDirectory)

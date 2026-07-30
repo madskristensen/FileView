@@ -8,11 +8,13 @@ using System.Windows.Controls;
 using System.Windows.Forms;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using FileView.Models;
 using FileView.Services;
 using Microsoft.VisualStudio.Imaging;
 using Microsoft.VisualStudio.Shell;
 using Microsoft.VisualStudio.Shell.Interop;
+using TextBox = System.Windows.Controls.TextBox;
 using UserControl = System.Windows.Controls.UserControl;
 
 namespace FileView.ToolWindows
@@ -22,6 +24,8 @@ namespace FileView.ToolWindows
         private readonly ObservableCollection<FileSystemItem> _roots = new ObservableCollection<FileSystemItem>();
         private readonly List<string> _additionalAbsoluteRoots = new List<string>();
         private FileSystemItem? _rightClickedNode;
+        private FileSystemItem? _editingItem;
+        private bool _isCommittingEdit;
         private Point _dragStartPoint;
         private bool _isDragging;
         private MultiDirectoryWatcher? _watcher;
@@ -230,6 +234,312 @@ namespace FileView.ToolWindows
             PersistAdditionalRoots();
             _watcher?.Reset(_roots);
             UpdateEmptyState();
+        }
+
+        /// <summary>
+        /// The item a command should act on: the node that was right-clicked when a context menu
+        /// is open, otherwise the selected node.
+        /// </summary>
+        internal FileSystemItem? TargetItem => _rightClickedNode ?? SelectedNode;
+
+        /// <summary>
+        /// The folder a create or paste operation should write into. Files resolve to their
+        /// parent folder, matching the behaviour of Solution Explorer and File Explorer.
+        /// </summary>
+        internal FileSystemItem? TargetFolder
+        {
+            get
+            {
+                FileSystemItem? item = TargetItem;
+                if (item is null)
+                {
+                    return _roots.FirstOrDefault();
+                }
+
+                return item.IsDirectory ? item : item.Parent;
+            }
+        }
+
+        internal bool CanRename => TargetItem is { IsRoot: false };
+
+        internal bool CanPaste => TargetFolder is not null && ClipboardOperations.HasPaths();
+
+        /// <summary>
+        /// Creates an empty file or folder with a free default name and immediately puts the new
+        /// node into edit mode, so the user types the real name in the tree.
+        /// </summary>
+        internal void CreateNewItem(bool isDirectory)
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+
+            FileSystemItem? folder = TargetFolder;
+            if (folder is null)
+            {
+                return;
+            }
+
+            try
+            {
+                folder.EnsureChildrenLoaded();
+                folder.IsExpanded = true;
+
+                string path = PathHelper.GetUniqueNewPath(folder.FullPath, isDirectory ? "NewFolder" : "NewFile.txt");
+                string name = PathHelper.GetLeafName(path);
+
+                if (isDirectory)
+                {
+                    FileOperations.CreateFolder(folder.FullPath, name);
+                }
+                else
+                {
+                    FileOperations.CreateFile(folder.FullPath, name);
+                }
+
+                folder.RefreshChildren();
+                BeginEdit(FindChild(folder, path));
+            }
+            catch (Exception ex)
+            {
+                ex.LogError();
+                VS.MessageBox.ShowError("File View", ex.Message);
+            }
+        }
+
+        internal void BeginRename()
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+
+            if (TargetItem is FileSystemItem item && !item.IsRoot)
+            {
+                BeginEdit(item);
+            }
+        }
+
+        internal void CutToClipboard()
+        {
+            ClipboardOperations.Cut(GetTransferablePaths());
+        }
+
+        internal void CopyToClipboard()
+        {
+            ClipboardOperations.Copy(GetTransferablePaths());
+        }
+
+        internal void PasteFromClipboard()
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+
+            FileSystemItem? folder = TargetFolder;
+            if (folder is null)
+            {
+                return;
+            }
+
+            IReadOnlyList<string> paths = ClipboardOperations.GetPaths(out bool isMove);
+            if (paths.Count == 0)
+            {
+                return;
+            }
+
+            folder.EnsureChildrenLoaded();
+            folder.IsExpanded = true;
+
+            var sourceDirectories = paths
+                .Select(p => Path.GetDirectoryName(PathHelper.TrimTrailingSeparator(p)))
+                .Where(d => !string.IsNullOrEmpty(d))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            TransferItems(paths, folder, copy: !isMove);
+
+            if (isMove)
+            {
+                foreach (string? directory in sourceDirectories)
+                {
+                    RefreshDirectory(directory);
+                }
+            }
+        }
+
+        /// <summary>
+        /// The paths a clipboard operation should act on. Root nodes are excluded because moving
+        /// or copying them would take the tree apart.
+        /// </summary>
+        private IReadOnlyList<string> GetTransferablePaths()
+        {
+            if (TargetItem is FileSystemItem item && !item.IsRoot)
+            {
+                return new[] { item.FullPath };
+            }
+
+            return Array.Empty<string>();
+        }
+
+        private void RefreshDirectory(string? directory)
+        {
+            if (string.IsNullOrEmpty(directory))
+            {
+                return;
+            }
+
+            foreach (FileSystemItem root in _roots)
+            {
+                root.FindLoadedDirectory(directory!)?.RefreshChildren();
+            }
+        }
+
+        private static FileSystemItem? FindChild(FileSystemItem parent, string fullPath)
+        {
+            return parent.Children.FirstOrDefault(
+                c => string.Equals(c.FullPath, fullPath, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private void BeginEdit(FileSystemItem? item)
+        {
+            if (item is null || item.IsRoot)
+            {
+                return;
+            }
+
+            CancelEdit();
+
+            item.ExpandAncestors();
+            item.IsSelected = true;
+            _editingItem = item;
+            item.IsEditing = true;
+        }
+
+        private void CancelEdit()
+        {
+            FileSystemItem? editing = _editingItem;
+            _editingItem = null;
+
+            if (editing is not null)
+            {
+                editing.IsEditing = false;
+            }
+        }
+
+        private void CommitEdit(FileSystemItem item, string? newName)
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+
+            if (!item.IsEditing || _isCommittingEdit)
+            {
+                return;
+            }
+
+            _isCommittingEdit = true;
+            try
+            {
+                item.IsEditing = false;
+                _editingItem = null;
+            }
+            finally
+            {
+                _isCommittingEdit = false;
+            }
+
+            string trimmed = (newName ?? string.Empty).Trim();
+
+            if (trimmed.Length == 0 || string.Equals(trimmed, item.Name, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            if (!PathHelper.IsValidName(trimmed, out string? error))
+            {
+                VS.MessageBox.ShowError("File View", error ?? "The name is not valid.");
+                return;
+            }
+
+            FileSystemItem? parent = item.Parent;
+
+            RunFireAndForget(async () =>
+            {
+                string? renamed = await FileOperations.RenameAsync(item.FullPath, trimmed);
+
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+
+                parent?.RefreshChildren();
+
+                if (renamed is not null && parent is not null && FindChild(parent, renamed) is FileSystemItem moved)
+                {
+                    moved.IsSelected = true;
+                }
+            });
+        }
+
+        private void OnNameEditorVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+        {
+            if (sender is not TextBox box || !box.IsVisible)
+            {
+                return;
+            }
+
+            // The text box is revealed by a trigger, so focus has to wait until WPF has finished
+            // laying the new element out.
+#pragma warning disable VSTHRD001
+            _ = Dispatcher.BeginInvoke(
+                DispatcherPriority.Input,
+                new Action(() =>
+                {
+                    box.Focus();
+                    SelectEditableNamePart(box);
+                }));
+#pragma warning restore VSTHRD001
+        }
+
+        /// <summary>
+        /// Selects the file name without its extension, so typing replaces the name but keeps
+        /// the extension the user already chose.
+        /// </summary>
+        private static void SelectEditableNamePart(TextBox box)
+        {
+            string text = box.Text ?? string.Empty;
+            int dot = text.LastIndexOf('.');
+
+            if (box.Tag is FileSystemItem { IsDirectory: false } && dot > 0)
+            {
+                box.Select(0, dot);
+            }
+            else
+            {
+                box.SelectAll();
+            }
+        }
+
+        private void OnNameEditorPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+
+            if (sender is not TextBox box || box.Tag is not FileSystemItem item)
+            {
+                return;
+            }
+
+            if (e.Key == Key.Enter)
+            {
+                CommitEdit(item, box.Text);
+                FileTree.Focus();
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Escape)
+            {
+                CancelEdit();
+                FileTree.Focus();
+                e.Handled = true;
+            }
+        }
+
+        private void OnNameEditorLostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+
+            if (sender is TextBox { Tag: FileSystemItem item } box)
+            {
+                CommitEdit(item, box.Text);
+            }
         }
 
         /// <summary>
@@ -463,6 +773,11 @@ namespace FileView.ToolWindows
 
         private void OnMouseDoubleClick(object sender, MouseButtonEventArgs e)
         {
+            if (IsWithinNameEditor(e.OriginalSource as DependencyObject))
+            {
+                return;
+            }
+
             if (GetItemAt(e.OriginalSource as DependencyObject) is not FileSystemItem item)
             {
                 return;
@@ -475,6 +790,33 @@ namespace FileView.ToolWindows
         {
             ThreadHelper.ThrowIfNotOnUIThread();
 
+            // Keys typed into the inline name editor must never reach the tree shortcuts.
+            if (e.OriginalSource is TextBox)
+            {
+                return;
+            }
+
+            bool control = (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control;
+
+            if (control)
+            {
+                switch (e.Key)
+                {
+                    case Key.X:
+                        CutToClipboard();
+                        e.Handled = true;
+                        return;
+                    case Key.C:
+                        CopyToClipboard();
+                        e.Handled = true;
+                        return;
+                    case Key.V:
+                        PasteFromClipboard();
+                        e.Handled = true;
+                        return;
+                }
+            }
+
             if (e.Key == Key.Delete && SelectedNode is FileSystemItem item)
             {
                 if (item.IsAdditionalRoot)
@@ -486,6 +828,11 @@ namespace FileView.ToolWindows
                     RunFireAndForget(() => FileOperations.DeleteAsync(item));
                 }
 
+                e.Handled = true;
+            }
+            else if (e.Key == Key.F2)
+            {
+                BeginRename();
                 e.Handled = true;
             }
             else if (e.Key == Key.F5)
@@ -502,6 +849,11 @@ namespace FileView.ToolWindows
 
         private void OnPreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
         {
+            if (IsWithinNameEditor(e.OriginalSource as DependencyObject))
+            {
+                return;
+            }
+
             TreeViewItem? tvi = FindAncestor<TreeViewItem>(e.OriginalSource as DependencyObject);
             if (tvi != null)
             {
@@ -599,7 +951,7 @@ namespace FileView.ToolWindows
                 return;
             }
 
-            if (item.IsRoot)
+            if (item.IsRoot || item.IsEditing || IsWithinNameEditor(e.OriginalSource as DependencyObject))
             {
                 return;
             }
@@ -662,6 +1014,24 @@ namespace FileView.ToolWindows
             bool copy = (e.KeyStates & DragDropKeyStates.ControlKey) == DragDropKeyStates.ControlKey
                         || (e.AllowedEffects & System.Windows.DragDropEffects.Move) == 0;
 
+            TransferItems(paths, target, copy);
+
+            if (!copy && e.Data.GetDataPresent("FileViewItem") && e.Data.GetData("FileViewItem") is FileSystemItem sourceItem)
+            {
+                sourceItem.Parent?.RefreshChildren();
+            }
+
+            e.Handled = true;
+        }
+
+        /// <summary>
+        /// Moves or copies <paramref name="paths"/> into <paramref name="target"/>. Shared by
+        /// drag and drop and by paste so both honour the same guards.
+        /// </summary>
+        private static void TransferItems(IEnumerable<string> paths, FileSystemItem target, bool copy)
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+
             target.EnsureChildrenLoaded();
 
             foreach (string path in paths)
@@ -679,7 +1049,7 @@ namespace FileView.ToolWindows
                     }
 
                     if (!copy && string.Equals(
-                            Path.GetDirectoryName(path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)),
+                            Path.GetDirectoryName(PathHelper.TrimTrailingSeparator(path)),
                             target.FullPath,
                             StringComparison.OrdinalIgnoreCase))
                     {
@@ -703,13 +1073,6 @@ namespace FileView.ToolWindows
             }
 
             target.RefreshChildren();
-
-            if (!copy && e.Data.GetDataPresent("FileViewItem") && e.Data.GetData("FileViewItem") is FileSystemItem sourceItem)
-            {
-                sourceItem.Parent?.RefreshChildren();
-            }
-
-            e.Handled = true;
         }
 
         private static bool HasDroppableFiles(System.Windows.IDataObject data)
@@ -924,6 +1287,11 @@ namespace FileView.ToolWindows
         {
             TreeViewItem? tvi = FindAncestor<TreeViewItem>(source);
             return tvi?.DataContext as FileSystemItem;
+        }
+
+        private static bool IsWithinNameEditor(DependencyObject? source)
+        {
+            return FindAncestor<TextBox>(source) is not null;
         }
 
         private static T? FindAncestor<T>(DependencyObject? current) where T : DependencyObject

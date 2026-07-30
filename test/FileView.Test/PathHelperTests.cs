@@ -163,5 +163,70 @@ namespace FileView.Test
             Assert.AreEqual(once, twice);
             Assert.AreEqual(@"C:\repo" + Path.DirectorySeparatorChar, once);
         }
+
+        [DataTestMethod]
+        [DataRow("readme.md")]
+        [DataRow("My File.txt")]
+        [DataRow(".gitignore")]
+        [DataRow("folder")]
+        public void IsValidName_AcceptsOrdinaryNames(string name)
+        {
+            Assert.IsTrue(PathHelper.IsValidName(name, out string? error), error);
+            Assert.IsNull(error);
+        }
+
+        [DataTestMethod]
+        [DataRow("")]
+        [DataRow("   ")]
+        [DataRow(".")]
+        [DataRow("..")]
+        [DataRow(@"sub\file.txt")]
+        [DataRow("sub/file.txt")]
+        [DataRow("bad:name.txt")]
+        [DataRow("bad|name.txt")]
+        [DataRow("trailing.")]
+        [DataRow("CON")]
+        [DataRow("nul.txt")]
+        public void IsValidName_RejectsInvalidNames(string name)
+        {
+            Assert.IsFalse(PathHelper.IsValidName(name, out string? error));
+            Assert.IsFalse(string.IsNullOrEmpty(error));
+        }
+
+        [TestMethod]
+        public void IsValidName_Null_ReturnsFalse()
+        {
+            Assert.IsFalse(PathHelper.IsValidName(null, out string? error));
+            Assert.IsFalse(string.IsNullOrEmpty(error));
+        }
+
+        [TestMethod]
+        public void GetUniqueNewPath_FreeName_ReturnsCandidate()
+        {
+            string path = PathHelper.GetUniqueNewPath(_tempRoot, "NewFile.txt");
+
+            Assert.AreEqual(Path.Combine(_tempRoot, "NewFile.txt"), path);
+        }
+
+        [TestMethod]
+        public void GetUniqueNewPath_TakenNames_AppendsNumberBeforeExtension()
+        {
+            File.WriteAllText(Path.Combine(_tempRoot, "NewFile.txt"), string.Empty);
+            File.WriteAllText(Path.Combine(_tempRoot, "NewFile2.txt"), string.Empty);
+
+            string path = PathHelper.GetUniqueNewPath(_tempRoot, "NewFile.txt");
+
+            Assert.AreEqual(Path.Combine(_tempRoot, "NewFile3.txt"), path);
+        }
+
+        [TestMethod]
+        public void GetUniqueNewPath_TakenFolder_AppendsNumber()
+        {
+            Directory.CreateDirectory(Path.Combine(_tempRoot, "NewFolder"));
+
+            string path = PathHelper.GetUniqueNewPath(_tempRoot, "NewFolder");
+
+            Assert.AreEqual(Path.Combine(_tempRoot, "NewFolder2"), path);
+        }
     }
 }

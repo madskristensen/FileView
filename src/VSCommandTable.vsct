@@ -43,6 +43,12 @@
       <Group guid="FileView" id="FileOpenGroup" priority="0x0100">
         <Parent guid="FileView" id="FileContextMenu"/>
       </Group>
+      <Group guid="FileView" id="FileNewGroup" priority="0x0150">
+        <Parent guid="FileView" id="FileContextMenu"/>
+      </Group>
+      <Group guid="FileView" id="FileClipboardGroup" priority="0x0180">
+        <Parent guid="FileView" id="FileContextMenu"/>
+      </Group>
       <Group guid="FileView" id="FilePathGroup" priority="0x0200">
         <Parent guid="FileView" id="FileContextMenu"/>
       </Group>
@@ -51,6 +57,12 @@
       </Group>
 
       <Group guid="FileView" id="FolderOpenGroup" priority="0x0100">
+        <Parent guid="FileView" id="FolderContextMenu"/>
+      </Group>
+      <Group guid="FileView" id="FolderNewGroup" priority="0x0150">
+        <Parent guid="FileView" id="FolderContextMenu"/>
+      </Group>
+      <Group guid="FileView" id="FolderClipboardGroup" priority="0x0180">
         <Parent guid="FileView" id="FolderContextMenu"/>
       </Group>
       <Group guid="FileView" id="FolderPathGroup" priority="0x0200">
@@ -64,6 +76,9 @@
       </Group>
 
       <Group guid="FileView" id="AdditionalRootOpenGroup" priority="0x0100">
+        <Parent guid="FileView" id="AdditionalRootContextMenu"/>
+      </Group>
+      <Group guid="FileView" id="AdditionalRootNewGroup" priority="0x0150">
         <Parent guid="FileView" id="AdditionalRootContextMenu"/>
       </Group>
       <Group guid="FileView" id="AdditionalRootRemoveGroup" priority="0x0200">
@@ -155,6 +170,60 @@
         </Strings>
       </Button>
 
+      <Button guid="FileView" id="NewFileCommand" priority="0x0100" type="Button">
+        <Parent guid="FileView" id="FileNewGroup" />
+        <Icon guid="ImageCatalogGuid" id="NewDocument" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <Strings>
+          <ButtonText>New File...</ButtonText>
+        </Strings>
+      </Button>
+
+      <Button guid="FileView" id="NewFolderCommand" priority="0x0200" type="Button">
+        <Parent guid="FileView" id="FileNewGroup" />
+        <Icon guid="ImageCatalogGuid" id="NewFolder" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <Strings>
+          <ButtonText>New Folder...</ButtonText>
+        </Strings>
+      </Button>
+
+      <Button guid="FileView" id="CutCommand" priority="0x0100" type="Button">
+        <Parent guid="FileView" id="FileClipboardGroup" />
+        <Icon guid="ImageCatalogGuid" id="Cut" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <Strings>
+          <ButtonText>Cut</ButtonText>
+        </Strings>
+      </Button>
+
+      <Button guid="FileView" id="CopyCommand" priority="0x0200" type="Button">
+        <Parent guid="FileView" id="FileClipboardGroup" />
+        <Icon guid="ImageCatalogGuid" id="Copy" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <Strings>
+          <ButtonText>Copy</ButtonText>
+        </Strings>
+      </Button>
+
+      <Button guid="FileView" id="PasteCommand" priority="0x0300" type="Button">
+        <Parent guid="FileView" id="FileClipboardGroup" />
+        <Icon guid="ImageCatalogGuid" id="Paste" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <Strings>
+          <ButtonText>Paste</ButtonText>
+        </Strings>
+      </Button>
+
+      <Button guid="FileView" id="RenameCommand" priority="0x0050" type="Button">
+        <Parent guid="FileView" id="FileDeleteGroup" />
+        <Icon guid="ImageCatalogGuid" id="Rename" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <Strings>
+          <ButtonText>Rename</ButtonText>
+        </Strings>
+      </Button>
+
       <Button guid="FileView" id="DeleteItemCommand" priority="0x0100" type="Button">
         <Parent guid="FileView" id="FileDeleteGroup" />
         <Icon guid="ImageCatalogGuid" id="Cancel" />
@@ -194,6 +263,24 @@
     <CommandPlacement guid="FileView" id="DeleteItemCommand" priority="0x0100">
       <Parent guid="FileView" id="FolderDeleteGroup"/>
     </CommandPlacement>
+    <CommandPlacement guid="FileView" id="RenameCommand" priority="0x0050">
+      <Parent guid="FileView" id="FolderDeleteGroup"/>
+    </CommandPlacement>
+    <CommandPlacement guid="FileView" id="NewFileCommand" priority="0x0100">
+      <Parent guid="FileView" id="FolderNewGroup"/>
+    </CommandPlacement>
+    <CommandPlacement guid="FileView" id="NewFolderCommand" priority="0x0200">
+      <Parent guid="FileView" id="FolderNewGroup"/>
+    </CommandPlacement>
+    <CommandPlacement guid="FileView" id="CutCommand" priority="0x0100">
+      <Parent guid="FileView" id="FolderClipboardGroup"/>
+    </CommandPlacement>
+    <CommandPlacement guid="FileView" id="CopyCommand" priority="0x0200">
+      <Parent guid="FileView" id="FolderClipboardGroup"/>
+    </CommandPlacement>
+    <CommandPlacement guid="FileView" id="PasteCommand" priority="0x0300">
+      <Parent guid="FileView" id="FolderClipboardGroup"/>
+    </CommandPlacement>
     <CommandPlacement guid="FileView" id="RefreshCommand" priority="0x0100">
       <Parent guid="FileView" id="FolderRefreshGroup"/>
     </CommandPlacement>
@@ -209,6 +296,15 @@
     <CommandPlacement guid="FileView" id="RefreshCommand" priority="0x0400">
       <Parent guid="FileView" id="AdditionalRootOpenGroup"/>
     </CommandPlacement>
+    <CommandPlacement guid="FileView" id="NewFileCommand" priority="0x0100">
+      <Parent guid="FileView" id="AdditionalRootNewGroup"/>
+    </CommandPlacement>
+    <CommandPlacement guid="FileView" id="NewFolderCommand" priority="0x0200">
+      <Parent guid="FileView" id="AdditionalRootNewGroup"/>
+    </CommandPlacement>
+    <CommandPlacement guid="FileView" id="PasteCommand" priority="0x0300">
+      <Parent guid="FileView" id="AdditionalRootNewGroup"/>
+    </CommandPlacement>
   </CommandPlacements>
 
   <Symbols>
@@ -223,12 +319,17 @@
       <IDSymbol name="FileOpenGroup" value="0x1100" />
       <IDSymbol name="FilePathGroup" value="0x1101" />
       <IDSymbol name="FileDeleteGroup" value="0x1102" />
+      <IDSymbol name="FileNewGroup" value="0x1103" />
+      <IDSymbol name="FileClipboardGroup" value="0x1104" />
       <IDSymbol name="FolderOpenGroup" value="0x1200" />
       <IDSymbol name="FolderPathGroup" value="0x1201" />
       <IDSymbol name="FolderDeleteGroup" value="0x1202" />
       <IDSymbol name="FolderRefreshGroup" value="0x1203" />
+      <IDSymbol name="FolderNewGroup" value="0x1204" />
+      <IDSymbol name="FolderClipboardGroup" value="0x1205" />
       <IDSymbol name="AdditionalRootOpenGroup" value="0x1300" />
       <IDSymbol name="AdditionalRootRemoveGroup" value="0x1301" />
+      <IDSymbol name="AdditionalRootNewGroup" value="0x1302" />
       <IDSymbol name="FileViewToolbar" value="0x1000" />
       <IDSymbol name="FileContextMenu" value="0x1001" />
       <IDSymbol name="FolderContextMenu" value="0x1002" />
@@ -244,6 +345,12 @@
       <IDSymbol name="AddFolderCommand" value="0x0108" />
       <IDSymbol name="RemoveFolderCommand" value="0x0109" />
       <IDSymbol name="CollapseAllCommand" value="0x010A" />
+      <IDSymbol name="NewFileCommand" value="0x010B" />
+      <IDSymbol name="NewFolderCommand" value="0x010C" />
+      <IDSymbol name="RenameCommand" value="0x010D" />
+      <IDSymbol name="CutCommand" value="0x010E" />
+      <IDSymbol name="CopyCommand" value="0x010F" />
+      <IDSymbol name="PasteCommand" value="0x0110" />
     </GuidSymbol>
   </Symbols>
 </CommandTable>

@@ -31,12 +31,17 @@ namespace FileView
         public const int FileOpenGroup = 0x1100;
         public const int FilePathGroup = 0x1101;
         public const int FileDeleteGroup = 0x1102;
+        public const int FileNewGroup = 0x1103;
+        public const int FileClipboardGroup = 0x1104;
         public const int FolderOpenGroup = 0x1200;
         public const int FolderPathGroup = 0x1201;
         public const int FolderDeleteGroup = 0x1202;
         public const int FolderRefreshGroup = 0x1203;
+        public const int FolderNewGroup = 0x1204;
+        public const int FolderClipboardGroup = 0x1205;
         public const int AdditionalRootOpenGroup = 0x1300;
         public const int AdditionalRootRemoveGroup = 0x1301;
+        public const int AdditionalRootNewGroup = 0x1302;
         public const int FileViewToolbar = 0x1000;
         public const int FileContextMenu = 0x1001;
         public const int FolderContextMenu = 0x1002;
@@ -52,5 +57,11 @@ namespace FileView
         public const int AddFolderCommand = 0x0108;
         public const int RemoveFolderCommand = 0x0109;
         public const int CollapseAllCommand = 0x010A;
+        public const int NewFileCommand = 0x010B;
+        public const int NewFolderCommand = 0x010C;
+        public const int RenameCommand = 0x010D;
+        public const int CutCommand = 0x010E;
+        public const int CopyCommand = 0x010F;
+        public const int PasteCommand = 0x0110;
     }
 }

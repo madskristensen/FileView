@@ -1,4 +1,5 @@
-﻿using System.IO;
+﻿using System.Globalization;
+using System.IO;
 
 namespace FileView.Services
 {
@@ -99,6 +100,87 @@ namespace FileView.Services
 
             return Uri.UnescapeDataString(fromUri.MakeRelativeUri(toUri).ToString())
                 .Replace('/', Path.DirectorySeparatorChar);
+        }
+
+        /// <summary>
+        /// Device names that Windows reserves at every directory level. Creating one fails with
+        /// a misleading error, so they are rejected up front.
+        /// </summary>
+        private static readonly HashSet<string> ReservedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "CON", "PRN", "AUX", "NUL",
+            "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+            "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+        };
+
+        /// <summary>
+        /// Validates a single file or folder name typed by the user. Returns false and an
+        /// explanation when the name cannot be created on Windows.
+        /// </summary>
+        public static bool IsValidName(string? name, out string? error)
+        {
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                error = "The name cannot be empty.";
+                return false;
+            }
+
+            string trimmed = name!.Trim();
+
+            if (trimmed == "." || trimmed == "..")
+            {
+                error = "'" + trimmed + "' is not a valid name.";
+                return false;
+            }
+
+            if (trimmed.IndexOfAny(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar }) >= 0)
+            {
+                error = "The name cannot contain a path separator.";
+                return false;
+            }
+
+            if (trimmed.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+            {
+                error = "The name contains characters that are not allowed in a file name.";
+                return false;
+            }
+
+            if (trimmed.EndsWith(".", StringComparison.Ordinal))
+            {
+                error = "The name cannot end with a period.";
+                return false;
+            }
+
+            string withoutExtension = Path.GetFileNameWithoutExtension(trimmed);
+            if (ReservedNames.Contains(withoutExtension))
+            {
+                error = "'" + withoutExtension + "' is a reserved Windows device name.";
+                return false;
+            }
+
+            error = null;
+            return true;
+        }
+
+        /// <summary>
+        /// Returns <paramref name="candidate"/> inside <paramref name="directory"/> when it is
+        /// free, otherwise appends an incrementing number until an unused name is found. Used for
+        /// the default name of a newly created file or folder.
+        /// </summary>
+        public static string GetUniqueNewPath(string directory, string candidate)
+        {
+            string name = Path.GetFileNameWithoutExtension(candidate);
+            string ext = Path.GetExtension(candidate);
+            string path = Path.Combine(directory, candidate);
+
+            int i = 1;
+            while (File.Exists(path) || Directory.Exists(path))
+            {
+                i++;
+                path = Path.Combine(directory, name + i.ToString(CultureInfo.InvariantCulture) + ext);
+            }
+
+            return path;
         }
 
         /// <summary>

@@ -145,11 +145,29 @@
                             Moniker="{Binding Icon}"
                             Margin="0,0,6,0"
                             VerticalAlignment="Center" />
-        <TextBlock Grid.Column="1"
+        <TextBlock x:Name="NameLabel"
+                   Grid.Column="1"
                    Text="{Binding Name}"
                    VerticalAlignment="Center"
                    TextTrimming="CharacterEllipsis" />
+        <TextBox x:Name="NameEditor"
+                 Grid.Column="1"
+                 Text="{Binding Name, Mode=OneWay}"
+                 Visibility="Collapsed"
+                 VerticalAlignment="Center"
+                 Padding="0"
+                 Margin="0,-1"
+                 Tag="{Binding}"
+                 IsVisibleChanged="OnNameEditorVisibleChanged"
+                 PreviewKeyDown="OnNameEditorPreviewKeyDown"
+                 LostKeyboardFocus="OnNameEditorLostKeyboardFocus" />
       </Grid>
+      <HierarchicalDataTemplate.Triggers>
+        <DataTrigger Binding="{Binding IsEditing}" Value="True">
+          <Setter TargetName="NameLabel" Property="Visibility" Value="Collapsed" />
+          <Setter TargetName="NameEditor" Property="Visibility" Value="Visible" />
+        </DataTrigger>
+      </HierarchicalDataTemplate.Triggers>
     </HierarchicalDataTemplate>
   </UserControl.Resources>
 

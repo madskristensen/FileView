@@ -87,6 +87,28 @@ Open a file in the editor, reveal it in File Explorer, open it in VS Code,
 copy its full or relative path, or delete it - safely, to the Recycle Bin,
 so nothing is lost to a misclick.
 
+## Create, rename, and move files
+
+File View is not read-only. Right-click any folder to add a **New File** or
+**New Folder** and type the name straight in the tree, the way you would in
+File Explorer. **Rename** works the same way, and pressing **F2** starts it
+without touching the mouse.
+
+**Cut**, **Copy**, and **Paste** use the normal Windows clipboard, so you can
+copy a file here and paste it into File Explorer - or the other way round.
+Renaming or deleting a file that is open in the editor closes the stale
+editor first, and reopens the file under its new name.
+
+| Shortcut | Action |
+| --- | --- |
+| `Enter` | Open the selected file |
+| `F2` | Rename |
+| `Delete` | Move to the Recycle Bin |
+| `Ctrl+X` | Cut |
+| `Ctrl+C` | Copy |
+| `Ctrl+V` | Paste into the selected folder |
+| `F5` | Refresh |
+
 ## Move files without ceremony
 
 Drag files between folders to reorganize your repo. Drag them out to File
