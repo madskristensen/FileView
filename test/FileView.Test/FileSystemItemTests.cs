@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -32,6 +32,8 @@ namespace FileView.Test
         {
             return new FileSystemItem(_tempRoot, isDirectory: true);
         }
+
+        private string RootName => Path.GetFileName(_tempRoot);
 
         private static List<string> NamesOf(FileSystemItem item)
         {
@@ -251,6 +253,65 @@ namespace FileView.Test
             CollectionAssert.AreEquivalent(
                 new[] { "a", "b", "root.txt" },
                 root.EnumerateLoadedDescendants().Select(i => i.Name).ToList());
+        }
+
+        [TestMethod]
+        public void EnumerateVisibleSubtree_CollapsedFolder_ReportsOnlyTheFolder()
+        {
+            Directory.CreateDirectory(Path.Combine(_tempRoot, "a"));
+            File.WriteAllText(Path.Combine(_tempRoot, "a", "inner.txt"), "x");
+            File.WriteAllText(Path.Combine(_tempRoot, "root.txt"), "x");
+
+            FileSystemItem root = CreateRoot();
+            root.IsExpanded = true;
+
+            CollectionAssert.AreEqual(
+                new[] { RootName, "a", "root.txt" },
+                root.EnumerateVisibleSubtree().Select(i => i.Name).ToList());
+        }
+
+        [TestMethod]
+        public void EnumerateVisibleSubtree_ExpandedFolder_ReturnsRowsInDisplayOrder()
+        {
+            Directory.CreateDirectory(Path.Combine(_tempRoot, "a"));
+            File.WriteAllText(Path.Combine(_tempRoot, "a", "inner.txt"), "x");
+            File.WriteAllText(Path.Combine(_tempRoot, "root.txt"), "x");
+
+            FileSystemItem root = CreateRoot();
+            root.IsExpanded = true;
+            root.Children.Single(c => c.Name == "a").IsExpanded = true;
+
+            CollectionAssert.AreEqual(
+                new[] { RootName, "a", "inner.txt", "root.txt" },
+                root.EnumerateVisibleSubtree().Select(i => i.Name).ToList());
+        }
+
+        [TestMethod]
+        public void EnumerateVisibleSubtree_FilteredOutNode_IsSkippedWithItsSubtree()
+        {
+            Directory.CreateDirectory(Path.Combine(_tempRoot, "a"));
+            File.WriteAllText(Path.Combine(_tempRoot, "a", "inner.txt"), "x");
+            File.WriteAllText(Path.Combine(_tempRoot, "root.txt"), "x");
+
+            FileSystemItem root = CreateRoot();
+            root.IsExpanded = true;
+
+            FileSystemItem a = root.Children.Single(c => c.Name == "a");
+            a.IsExpanded = true;
+            a.IsVisible = false;
+
+            CollectionAssert.AreEqual(
+                new[] { RootName, "root.txt" },
+                root.EnumerateVisibleSubtree().Select(i => i.Name).ToList());
+        }
+
+        [TestMethod]
+        public void EnumerateVisibleSubtree_HiddenRoot_ReturnsNothing()
+        {
+            FileSystemItem root = CreateRoot();
+            root.IsVisible = false;
+
+            Assert.AreEqual(0, root.EnumerateVisibleSubtree().Count());
         }
 
         [TestMethod]

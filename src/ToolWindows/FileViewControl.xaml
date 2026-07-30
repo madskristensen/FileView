@@ -110,6 +110,12 @@
                 <Setter TargetName="Bd" Property="Background"
                         Value="{DynamicResource {x:Static platformUI:EnvironmentColors.CommandBarMouseOverBackgroundBeginBrushKey}}" />
               </Trigger>
+              <DataTrigger Binding="{Binding IsMultiSelected}" Value="True">
+                <Setter TargetName="Bd" Property="Background"
+                        Value="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}" />
+                <Setter Property="Foreground"
+                        Value="{DynamicResource {x:Static SystemColors.HighlightTextBrushKey}}" />
+              </DataTrigger>
               <Trigger Property="IsSelected" Value="True">
                 <Setter TargetName="Bd" Property="Background"
                         Value="{DynamicResource {x:Static platformUI:EnvironmentColors.CommandBarSelectedBrushKey}}" />

@@ -23,8 +23,12 @@ namespace FileView.ToolWindows
     {
         private readonly ObservableCollection<FileSystemItem> _roots = new ObservableCollection<FileSystemItem>();
         private readonly List<string> _additionalAbsoluteRoots = new List<string>();
+        private readonly List<FileSystemItem> _selection = new List<FileSystemItem>();
         private FileSystemItem? _rightClickedNode;
         private FileSystemItem? _editingItem;
+        private FileSystemItem? _selectionAnchor;
+        private FileSystemItem? _pendingSingleSelect;
+        private bool _suppressSelectionSync;
         private bool _isCommittingEdit;
         private Point _dragStartPoint;
         private bool _isDragging;
@@ -38,10 +42,12 @@ namespace FileView.ToolWindows
 
             FileTree.ItemsSource = _roots;
             FileTree.PreviewMouseLeftButtonDown += OnPreviewMouseLeftButtonDown;
+            FileTree.PreviewMouseLeftButtonUp += OnPreviewMouseLeftButtonUp;
             FileTree.PreviewMouseMove += OnPreviewMouseMove;
             FileTree.PreviewMouseRightButtonDown += OnPreviewMouseRightButtonDown;
             FileTree.PreviewMouseRightButtonUp += OnPreviewMouseRightButtonUp;
             FileTree.MouseDoubleClick += OnMouseDoubleClick;
+            FileTree.SelectedItemChanged += OnSelectedItemChanged;
             FileTree.DragOver += OnDragOver;
             FileTree.Drop += OnDrop;
             FileTree.KeyDown += OnKeyDown;
@@ -81,6 +87,7 @@ namespace FileView.ToolWindows
                 DisposeWatcher();
                 _baseRootPath = rootPath;
                 _preSearchExpanded = null;
+                ResetSelection();
                 _roots.Clear();
                 _additionalAbsoluteRoots.Clear();
 
@@ -155,12 +162,21 @@ namespace FileView.ToolWindows
         internal void Clear()
         {
             DisposeWatcher();
+            ResetSelection();
             _roots.Clear();
             _additionalAbsoluteRoots.Clear();
             _baseRootPath = null;
             _rightClickedNode = null;
             _preSearchExpanded = null;
             UpdateEmptyState();
+        }
+
+        private void ResetSelection()
+        {
+            SetSelection(Array.Empty<FileSystemItem>());
+            _selectionAnchor = null;
+            _pendingSingleSelect = null;
+            _editingItem = null;
         }
 
         internal void Refresh()
@@ -231,6 +247,8 @@ namespace FileView.ToolWindows
 
             _additionalAbsoluteRoots.RemoveAll(p => string.Equals(p, item.FullPath, StringComparison.OrdinalIgnoreCase));
             _roots.Remove(item);
+            ResetSelection();
+            _rightClickedNode = null;
             PersistAdditionalRoots();
             _watcher?.Reset(_roots);
             UpdateEmptyState();
@@ -241,6 +259,114 @@ namespace FileView.ToolWindows
         /// is open, otherwise the selected node.
         /// </summary>
         internal FileSystemItem? TargetItem => _rightClickedNode ?? SelectedNode;
+
+        /// <summary>
+        /// Every item a command should act on. When the target is part of the multi-selection the
+        /// whole selection is returned, so one right-click can delete or copy all of it.
+        /// </summary>
+        internal IReadOnlyList<FileSystemItem> SelectedNodes
+        {
+            get
+            {
+                FileSystemItem? target = TargetItem;
+                if (target is null)
+                {
+                    return Array.Empty<FileSystemItem>();
+                }
+
+                return _selection.Contains(target)
+                    ? _selection.ToList()
+                    : new[] { target };
+            }
+        }
+
+        private void SetSelection(IEnumerable<FileSystemItem> items)
+        {
+            foreach (FileSystemItem previous in _selection)
+            {
+                previous.IsMultiSelected = false;
+            }
+
+            _selection.Clear();
+
+            foreach (FileSystemItem item in items)
+            {
+                if (_selection.Contains(item))
+                {
+                    continue;
+                }
+
+                item.IsMultiSelected = true;
+                _selection.Add(item);
+            }
+        }
+
+        private void SelectSingle(FileSystemItem item)
+        {
+            SetSelection(new[] { item });
+            _selectionAnchor = item;
+        }
+
+        private void ToggleSelection(FileSystemItem item)
+        {
+            if (_selection.Remove(item))
+            {
+                item.IsMultiSelected = false;
+                return;
+            }
+
+            item.IsMultiSelected = true;
+            _selection.Add(item);
+        }
+
+        /// <summary>
+        /// Selects everything between two rows in the order the rows appear on screen, which is
+        /// what Shift+click and Shift+arrow have to agree on.
+        /// </summary>
+        private void SelectRange(FileSystemItem from, FileSystemItem to)
+        {
+            List<FileSystemItem> visible = GetVisibleItems();
+            int start = visible.IndexOf(from);
+            int end = visible.IndexOf(to);
+
+            if (start < 0 || end < 0)
+            {
+                SelectSingle(to);
+                return;
+            }
+
+            if (start > end)
+            {
+                (start, end) = (end, start);
+            }
+
+            SetSelection(visible.GetRange(start, end - start + 1));
+        }
+
+        private List<FileSystemItem> GetVisibleItems()
+        {
+            return _roots.SelectMany(r => r.EnumerateVisibleSubtree()).ToList();
+        }
+
+        private void OnSelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
+        {
+            if (_suppressSelectionSync)
+            {
+                return;
+            }
+
+            // Any selection change we did not make ourselves - arrow keys, a plain click, or a
+            // programmatic reveal - collapses the multi-selection back to a single item.
+            if (e.NewValue is FileSystemItem item)
+            {
+                SelectSingle(item);
+            }
+            else
+            {
+                SetSelection(Array.Empty<FileSystemItem>());
+                _selectionAnchor = null;
+            }
+        }
 
         /// <summary>
         /// The folder a create or paste operation should write into. Files resolve to their
@@ -367,12 +493,10 @@ namespace FileView.ToolWindows
         /// </summary>
         private IReadOnlyList<string> GetTransferablePaths()
         {
-            if (TargetItem is FileSystemItem item && !item.IsRoot)
-            {
-                return new[] { item.FullPath };
-            }
-
-            return Array.Empty<string>();
+            return SelectedNodes
+                .Where(i => !i.IsRoot)
+                .Select(i => i.FullPath)
+                .ToList();
         }
 
         private void RefreshDirectory(string? directory)
@@ -797,6 +921,7 @@ namespace FileView.ToolWindows
             }
 
             bool control = (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control;
+            bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift;
 
             if (control)
             {
@@ -814,20 +939,23 @@ namespace FileView.ToolWindows
                         PasteFromClipboard();
                         e.Handled = true;
                         return;
+                    case Key.A:
+                        SetSelection(GetVisibleItems());
+                        e.Handled = true;
+                        return;
                 }
             }
 
-            if (e.Key == Key.Delete && SelectedNode is FileSystemItem item)
+            if (shift && (e.Key == Key.Up || e.Key == Key.Down))
             {
-                if (item.IsAdditionalRoot)
-                {
-                    RemoveAdditionalRoot(item);
-                }
-                else if (item.Parent is not null)
-                {
-                    RunFireAndForget(() => FileOperations.DeleteAsync(item));
-                }
+                ExtendSelection(e.Key == Key.Down ? 1 : -1);
+                e.Handled = true;
+                return;
+            }
 
+            if (e.Key == Key.Delete)
+            {
+                DeleteSelection();
                 e.Handled = true;
             }
             else if (e.Key == Key.F2)
@@ -840,10 +968,70 @@ namespace FileView.ToolWindows
                 Refresh();
                 e.Handled = true;
             }
-            else if (e.Key == Key.Enter && SelectedNode is FileSystemItem selected)
+            else if (e.Key == Key.Enter && SelectedNodes.Count > 0)
             {
+                IReadOnlyList<FileSystemItem> selected = SelectedNodes;
                 RunFireAndForget(() => FileOperations.OpenAsync(selected));
                 e.Handled = true;
+            }
+        }
+
+        /// <summary>
+        /// Deletes the selection. Additional roots are only removed from the tree, never from
+        /// disk, so pressing Delete on one cannot destroy an unrelated folder.
+        /// </summary>
+        internal void DeleteSelection()
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+
+            IReadOnlyList<FileSystemItem> selected = SelectedNodes;
+
+            foreach (FileSystemItem root in selected.Where(i => i.IsAdditionalRoot).ToList())
+            {
+                RemoveAdditionalRoot(root);
+            }
+
+            List<FileSystemItem> deletable = selected
+                .Where(i => !i.IsAdditionalRoot && i.Parent is not null)
+                .ToList();
+
+            if (deletable.Count > 0)
+            {
+                RunFireAndForget(() => FileOperations.DeleteAsync(deletable));
+            }
+        }
+
+        /// <summary>
+        /// Moves the current row one step and extends the selection from the anchor, which is how
+        /// Shift+Up and Shift+Down behave everywhere else in Windows.
+        /// </summary>
+        private void ExtendSelection(int direction)
+        {
+            if (SelectedNode is not FileSystemItem current)
+            {
+                return;
+            }
+
+            List<FileSystemItem> visible = GetVisibleItems();
+            int index = visible.IndexOf(current) + direction;
+
+            if (index < 0 || index >= visible.Count)
+            {
+                return;
+            }
+
+            _selectionAnchor ??= current;
+            FileSystemItem next = visible[index];
+
+            _suppressSelectionSync = true;
+            try
+            {
+                SelectRange(_selectionAnchor, next);
+                next.IsSelected = true;
+            }
+            finally
+            {
+                _suppressSelectionSync = false;
             }
         }
 
@@ -857,9 +1045,23 @@ namespace FileView.ToolWindows
             TreeViewItem? tvi = FindAncestor<TreeViewItem>(e.OriginalSource as DependencyObject);
             if (tvi != null)
             {
-                tvi.IsSelected = true;
-                tvi.Focus();
                 _rightClickedNode = tvi.DataContext as FileSystemItem;
+
+                bool insideSelection = _rightClickedNode is not null
+                                       && _selection.Count > 1
+                                       && _selection.Contains(_rightClickedNode);
+
+                _suppressSelectionSync = insideSelection;
+                try
+                {
+                    tvi.IsSelected = true;
+                }
+                finally
+                {
+                    _suppressSelectionSync = false;
+                }
+
+                tvi.Focus();
                 e.Handled = true;
             }
             else
@@ -928,6 +1130,76 @@ namespace FileView.ToolWindows
             _rightClickedNode = null;
             _dragStartPoint = e.GetPosition(null);
             _isDragging = false;
+            _pendingSingleSelect = null;
+
+            if (IsWithinNameEditor(e.OriginalSource as DependencyObject))
+            {
+                return;
+            }
+
+            if (GetItemAt(e.OriginalSource as DependencyObject) is not FileSystemItem item)
+            {
+                return;
+            }
+
+            bool control = (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control;
+            bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift;
+
+            if (!control && !shift)
+            {
+                // Clicking inside an existing multi-selection must keep it until the button is
+                // released, otherwise dragging several items at once would be impossible.
+                if (_selection.Count > 1 && _selection.Contains(item))
+                {
+                    _pendingSingleSelect = item;
+                    FindAncestor<TreeViewItem>(e.OriginalSource as DependencyObject)?.Focus();
+                    e.Handled = true;
+                }
+
+                return;
+            }
+
+            FindAncestor<TreeViewItem>(e.OriginalSource as DependencyObject)?.Focus();
+
+            _suppressSelectionSync = true;
+            try
+            {
+                if (shift && _selectionAnchor is not null)
+                {
+                    SelectRange(_selectionAnchor, item);
+                    item.IsSelected = true;
+                }
+                else
+                {
+                    ToggleSelection(item);
+                    _selectionAnchor = item;
+
+                    if (item.IsMultiSelected)
+                    {
+                        item.IsSelected = true;
+                    }
+                }
+            }
+            finally
+            {
+                _suppressSelectionSync = false;
+            }
+
+            e.Handled = true;
+        }
+
+        private void OnPreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+        {
+            FileSystemItem? pending = _pendingSingleSelect;
+            _pendingSingleSelect = null;
+
+            if (pending is null || _isDragging)
+            {
+                return;
+            }
+
+            SelectSingle(pending);
+            pending.IsSelected = true;
         }
 
         private void OnPreviewMouseMove(object sender, System.Windows.Input.MouseEventArgs e)
@@ -957,16 +1229,29 @@ namespace FileView.ToolWindows
             }
 
             _isDragging = true;
+            _pendingSingleSelect = null;
+
             try
             {
+                List<FileSystemItem> dragged = _selection.Contains(item)
+                    ? _selection.Where(i => !i.IsRoot).ToList()
+                    : new List<FileSystemItem> { item };
+
+                string[] fullPaths = dragged.Select(i => i.FullPath).ToArray();
+
                 // Standard FileDrop so Explorer, VS, and other apps accept the drag.
-                var paths = new StringCollection { item.FullPath };
+                var paths = new StringCollection();
+                foreach (string path in fullPaths)
+                {
+                    paths.Add(path);
+                }
+
                 var data = new System.Windows.DataObject();
                 data.SetFileDropList(paths);
-                data.SetData(System.Windows.DataFormats.FileDrop, new[] { item.FullPath });
+                data.SetData(System.Windows.DataFormats.FileDrop, fullPaths);
                 data.SetData("FileNameW", item.FullPath);
                 data.SetData("FileName", item.FullPath);
-                data.SetData("FileViewItem", item);
+                data.SetData("FileViewItems", dragged);
 
                 DragDrop.DoDragDrop(
                     FileTree,
@@ -1016,9 +1301,16 @@ namespace FileView.ToolWindows
 
             TransferItems(paths, target, copy);
 
-            if (!copy && e.Data.GetDataPresent("FileViewItem") && e.Data.GetData("FileViewItem") is FileSystemItem sourceItem)
+            if (!copy && e.Data.GetDataPresent("FileViewItems")
+                && e.Data.GetData("FileViewItems") is List<FileSystemItem> sourceItems)
             {
-                sourceItem.Parent?.RefreshChildren();
+                foreach (FileSystemItem parent in sourceItems
+                             .Where(i => i.Parent is not null)
+                             .Select(i => i.Parent!)
+                             .Distinct())
+                {
+                    parent.RefreshChildren();
+                }
             }
 
             e.Handled = true;

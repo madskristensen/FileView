@@ -45,6 +45,24 @@ namespace FileView.Services
             await VS.Documents.OpenAsync(item.FullPath);
         }
 
+        /// <summary>
+        /// Opens every selected file. Folders are only toggled when they are the sole selection,
+        /// because expanding several at once is never what the user meant by pressing Enter.
+        /// </summary>
+        public static async Task OpenAsync(IReadOnlyList<FileSystemItem> items)
+        {
+            if (items.Count == 1)
+            {
+                await OpenAsync(items[0]);
+                return;
+            }
+
+            foreach (FileSystemItem item in items.Where(i => !i.IsDirectory))
+            {
+                await VS.Documents.OpenAsync(item.FullPath);
+            }
+        }
+
         public static void OpenInExplorer(FileSystemItem item)
         {
             string arguments = item.IsDirectory
@@ -77,31 +95,45 @@ namespace FileView.Services
             });
         }
 
-        public static void CopyPath(FileSystemItem item)
+        public static void CopyPath(IReadOnlyList<FileSystemItem> items)
         {
-            SetClipboardText(item.FullPath);
-        }
-
-        public static void CopyRelativePath(FileSystemItem item, string? rootPath)
-        {
-            if (string.IsNullOrEmpty(rootPath))
+            if (items.Count == 0)
             {
-                CopyPath(item);
                 return;
             }
 
-            string relative;
-            try
+            SetClipboardText(string.Join(Environment.NewLine, items.Select(i => i.FullPath)));
+        }
+
+        public static void CopyRelativePath(IReadOnlyList<FileSystemItem> items, string? rootPath)
+        {
+            if (items.Count == 0)
             {
-                relative = PathHelper.GetRelativePath(rootPath!, item.FullPath);
-            }
-            catch (Exception ex)
-            {
-                ex.LogError();
-                relative = item.FullPath;
+                return;
             }
 
-            SetClipboardText(relative);
+            if (string.IsNullOrEmpty(rootPath))
+            {
+                CopyPath(items);
+                return;
+            }
+
+            var relative = new List<string>(items.Count);
+
+            foreach (FileSystemItem item in items)
+            {
+                try
+                {
+                    relative.Add(PathHelper.GetRelativePath(rootPath!, item.FullPath));
+                }
+                catch (Exception ex)
+                {
+                    ex.LogError();
+                    relative.Add(item.FullPath);
+                }
+            }
+
+            SetClipboardText(string.Join(Environment.NewLine, relative));
         }
 
         /// <summary>
@@ -134,12 +166,31 @@ namespace FileView.Services
             }
         }
 
-        public static async Task<bool> DeleteAsync(FileSystemItem item)
+        public static Task<bool> DeleteAsync(FileSystemItem item)
         {
-            string kind = item.IsDirectory ? "folder" : "file";
-            bool confirmed = await VS.MessageBox.ShowConfirmAsync(
-                "File View",
-                "Move the " + kind + " '" + item.Name + "' to the Recycle Bin?");
+            return DeleteAsync(new[] { item });
+        }
+
+        /// <summary>
+        /// Moves every deletable item to the Recycle Bin behind a single confirmation. Root nodes
+        /// are skipped because removing them would take the tree apart.
+        /// </summary>
+        public static async Task<bool> DeleteAsync(IReadOnlyList<FileSystemItem> items)
+        {
+            List<FileSystemItem> deletable = items
+                .Where(i => i.Parent is not null && !i.IsRoot)
+                .ToList();
+
+            if (deletable.Count == 0)
+            {
+                return false;
+            }
+
+            string message = deletable.Count == 1
+                ? "Move the " + (deletable[0].IsDirectory ? "folder" : "file") + " '" + deletable[0].Name + "' to the Recycle Bin?"
+                : "Move these " + deletable.Count + " items to the Recycle Bin?";
+
+            bool confirmed = await VS.MessageBox.ShowConfirmAsync("File View", message);
 
             if (!confirmed)
             {
@@ -148,9 +199,20 @@ namespace FileView.Services
 
             try
             {
-                await CloseOpenDocumentsAsync(item.FullPath);
-                SendToRecycleBin(item.FullPath);
-                item.Parent?.RefreshChildren();
+                foreach (FileSystemItem item in deletable)
+                {
+                    await CloseOpenDocumentsAsync(item.FullPath);
+                }
+
+                SendToRecycleBin(deletable.Select(i => i.FullPath).ToList());
+
+                foreach (FileSystemItem parent in deletable
+                             .Select(i => i.Parent!)
+                             .Distinct())
+                {
+                    parent.RefreshChildren();
+                }
+
                 return true;
             }
             catch (Exception ex)
@@ -385,12 +447,16 @@ namespace FileView.Services
             }
         }
 
-        private static void SendToRecycleBin(string path)
+        /// <summary>
+        /// Deletes through the shell so the items land in the Recycle Bin. SHFileOperation takes
+        /// a double-null-terminated list, which is what makes a single undo entry possible.
+        /// </summary>
+        private static void SendToRecycleBin(IReadOnlyList<string> paths)
         {
             var fs = new SHFILEOPSTRUCT
             {
                 wFunc = FO_DELETE,
-                pFrom = path + "\0\0",
+                pFrom = string.Join("\0", paths) + "\0\0",
                 fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT,
                 pTo = null!,
                 lpszProgressTitle = null!

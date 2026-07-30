@@ -101,19 +101,30 @@ editor first, and reopens the file under its new name.
 
 | Shortcut | Action |
 | --- | --- |
-| `Enter` | Open the selected file |
+| `Enter` | Open the selected files |
 | `F2` | Rename |
 | `Delete` | Move to the Recycle Bin |
 | `Ctrl+X` | Cut |
 | `Ctrl+C` | Copy |
 | `Ctrl+V` | Paste into the selected folder |
+| `Ctrl+A` | Select everything visible |
+| `Shift+Up` / `Shift+Down` | Extend the selection |
 | `F5` | Refresh |
+
+## Work on more than one file at a time
+
+Hold **Ctrl** to add individual files to the selection, or **Shift** to pick
+a whole range. Everything then applies to all of them at once: open them,
+cut or copy them, drag them into another folder, or send them to the
+Recycle Bin behind a single confirmation. **Copy Path** gives you one path
+per line, ready to paste into a script.
 
 ## Move files without ceremony
 
 Drag files between folders to reorganize your repo. Drag them out to File
-Explorer, or drop files in from File Explorer or Solution Explorer. Hold
-**Ctrl** to copy instead of move.
+Explorer, or drop files in from File Explorer or Solution Explorer. Select
+several first and they all move together. Hold **Ctrl** to copy instead of
+move.
 
 ## Always current, always at home
 

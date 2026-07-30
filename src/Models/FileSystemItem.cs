@@ -14,6 +14,7 @@ namespace FileView.Models
         private readonly IIconResolver? _iconResolver;
         private bool _isExpanded;
         private bool _isSelected;
+        private bool _isMultiSelected;
         private bool _isEditing;
         private bool _isVisible = true;
         private bool _childrenLoaded;
@@ -91,6 +92,16 @@ namespace FileView.Models
         {
             get => _isSelected;
             set => SetProperty(ref _isSelected, value);
+        }
+
+        /// <summary>
+        /// True when this item is part of the current multi-selection. The tree view can only
+        /// track one selected item itself, so the extra rows are highlighted from this flag.
+        /// </summary>
+        public bool IsMultiSelected
+        {
+            get => _isMultiSelected;
+            set => SetProperty(ref _isMultiSelected, value);
         }
 
         /// <summary>
@@ -217,6 +228,38 @@ namespace FileView.Models
                 if (child.IsDirectory)
                 {
                     child.RefreshLoadedTree();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Yields this item and every descendant the user can currently see, in the order the
+        /// rows appear in the tree. Range selection with Shift walks this sequence.
+        /// </summary>
+        public IEnumerable<FileSystemItem> EnumerateVisibleSubtree()
+        {
+            if (!IsVisible)
+            {
+                yield break;
+            }
+
+            yield return this;
+
+            if (!IsDirectory || !IsExpanded || !_childrenLoaded)
+            {
+                yield break;
+            }
+
+            foreach (FileSystemItem child in _children)
+            {
+                if (ReferenceEquals(child, DummyChild))
+                {
+                    continue;
+                }
+
+                foreach (FileSystemItem descendant in child.EnumerateVisibleSubtree())
+                {
+                    yield return descendant;
                 }
             }
         }

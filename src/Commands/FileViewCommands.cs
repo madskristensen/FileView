@@ -13,6 +13,11 @@ namespace FileView
             return control?.RightClickedNode ?? control?.SelectedNode;
         }
 
+        public static IReadOnlyList<FileSystemItem> GetTargets()
+        {
+            return FileViewControl.Instance?.SelectedNodes ?? (IReadOnlyList<FileSystemItem>)Array.Empty<FileSystemItem>();
+        }
+
         public static FileViewControl? Control => FileViewControl.Instance;
     }
 
@@ -32,9 +37,10 @@ namespace FileView
 
         protected override async Task ExecuteAsync(OleMenuCmdEventArgs e)
         {
-            if (FileViewCommandHelpers.GetTarget() is FileSystemItem item)
+            IReadOnlyList<FileSystemItem> targets = FileViewCommandHelpers.GetTargets();
+            if (targets.Count > 0)
             {
-                await FileOperations.OpenAsync(item);
+                await FileOperations.OpenAsync(targets);
             }
         }
     }
@@ -87,10 +93,7 @@ namespace FileView
 
         protected override Task ExecuteAsync(OleMenuCmdEventArgs e)
         {
-            if (FileViewCommandHelpers.GetTarget() is FileSystemItem item)
-            {
-                FileOperations.CopyPath(item);
-            }
+            FileOperations.CopyPath(FileViewCommandHelpers.GetTargets());
 
             return Task.CompletedTask;
         }
@@ -106,10 +109,9 @@ namespace FileView
 
         protected override Task ExecuteAsync(OleMenuCmdEventArgs e)
         {
-            if (FileViewCommandHelpers.GetTarget() is FileSystemItem item)
-            {
-                FileOperations.CopyRelativePath(item, FileViewCommandHelpers.Control?.RootPath);
-            }
+            FileOperations.CopyRelativePath(
+                FileViewCommandHelpers.GetTargets(),
+                FileViewCommandHelpers.Control?.RootPath);
 
             return Task.CompletedTask;
         }
@@ -120,16 +122,14 @@ namespace FileView
     {
         protected override void BeforeQueryStatus(EventArgs e)
         {
-            FileSystemItem? item = FileViewCommandHelpers.GetTarget();
-            Command.Enabled = item is not null && item.Parent is not null && !item.IsRoot;
+            Command.Enabled = FileViewCommandHelpers.GetTargets().Any(i => i.Parent is not null && !i.IsRoot);
         }
 
         protected override async Task ExecuteAsync(OleMenuCmdEventArgs e)
         {
-            if (FileViewCommandHelpers.GetTarget() is FileSystemItem item)
-            {
-                await FileOperations.DeleteAsync(item);
-            }
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+
+            FileViewCommandHelpers.Control?.DeleteSelection();
         }
     }
 
@@ -249,7 +249,7 @@ namespace FileView
     {
         protected override void BeforeQueryStatus(EventArgs e)
         {
-            Command.Enabled = FileViewCommandHelpers.GetTarget() is { IsRoot: false };
+            Command.Enabled = FileViewCommandHelpers.GetTargets().Any(i => !i.IsRoot);
         }
 
         protected override async Task ExecuteAsync(OleMenuCmdEventArgs e)
@@ -265,7 +265,7 @@ namespace FileView
     {
         protected override void BeforeQueryStatus(EventArgs e)
         {
-            Command.Enabled = FileViewCommandHelpers.GetTarget() is { IsRoot: false };
+            Command.Enabled = FileViewCommandHelpers.GetTargets().Any(i => !i.IsRoot);
         }
 
         protected override async Task ExecuteAsync(OleMenuCmdEventArgs e)
