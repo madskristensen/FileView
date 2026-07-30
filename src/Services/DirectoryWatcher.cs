@@ -37,6 +37,12 @@ namespace FileView.Services
             _dispatcher = dispatcher;
         }
 
+        /// <summary>
+        /// Raised on the UI thread after a debounced batch of file system changes has been
+        /// applied to the tree.
+        /// </summary>
+        public event EventHandler? Changed;
+
         public void Start()
         {
             if (_disposed || !Directory.Exists(_root.FullPath))
@@ -231,13 +237,16 @@ namespace FileView.Services
             if (refreshAll)
             {
                 _root.RefreshLoadedTree();
-                return;
+            }
+            else
+            {
+                foreach (string dir in dirs)
+                {
+                    _root.FindLoadedDirectory(dir)?.RefreshChildren();
+                }
             }
 
-            foreach (string dir in dirs)
-            {
-                _root.FindLoadedDirectory(dir)?.RefreshChildren();
-            }
+            Changed?.Invoke(this, EventArgs.Empty);
         }
 
         public void Dispose()

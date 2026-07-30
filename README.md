@@ -126,6 +126,15 @@ Explorer, or drop files in from File Explorer or Solution Explorer. Select
 several first and they all move together. Hold **Ctrl** to copy instead of
 move.
 
+## See what changed at a glance
+
+When the folder lives in a Git repository, the tree colours itself from
+`git status`. New and untracked files are green, edited files are amber,
+and merge conflicts are red. Folders inherit the strongest state of
+anything inside them, so you can spot the changed corner of the tree
+without expanding it. Ignored files stay dimmed instead of coloured.
+The colours refresh whenever files change on disk or you save a document.
+
 ## Always current, always at home
 
 The tree keeps itself in sync when files change on disk, whether the change

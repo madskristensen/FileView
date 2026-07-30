@@ -14,6 +14,11 @@
   <UserControl.Resources>
     <BooleanToVisibilityConverter x:Key="BoolToVis" />
 
+    <!-- Mid-tone hues so the same brush reads on the light and dark themes alike. -->
+    <SolidColorBrush x:Key="GitAddedBrush" Color="#4EA24E" />
+    <SolidColorBrush x:Key="GitModifiedBrush" Color="#D08B18" />
+    <SolidColorBrush x:Key="GitConflictBrush" Color="#D64545" />
+
     <Style x:Key="ExpandCollapseToggleStyle" TargetType="ToggleButton">
       <Setter Property="Focusable" Value="False" />
       <Setter Property="Width" Value="16" />
@@ -169,6 +174,21 @@
                  LostKeyboardFocus="OnNameEditorLostKeyboardFocus" />
       </Grid>
       <HierarchicalDataTemplate.Triggers>
+        <DataTrigger Binding="{Binding GitStatus}" Value="Ignored">
+          <Setter TargetName="NameLabel" Property="Opacity" Value="0.55" />
+        </DataTrigger>
+        <DataTrigger Binding="{Binding GitStatus}" Value="Untracked">
+          <Setter TargetName="NameLabel" Property="Foreground" Value="{StaticResource GitAddedBrush}" />
+        </DataTrigger>
+        <DataTrigger Binding="{Binding GitStatus}" Value="Added">
+          <Setter TargetName="NameLabel" Property="Foreground" Value="{StaticResource GitAddedBrush}" />
+        </DataTrigger>
+        <DataTrigger Binding="{Binding GitStatus}" Value="Modified">
+          <Setter TargetName="NameLabel" Property="Foreground" Value="{StaticResource GitModifiedBrush}" />
+        </DataTrigger>
+        <DataTrigger Binding="{Binding GitStatus}" Value="Conflicted">
+          <Setter TargetName="NameLabel" Property="Foreground" Value="{StaticResource GitConflictBrush}" />
+        </DataTrigger>
         <DataTrigger Binding="{Binding IsEditing}" Value="True">
           <Setter TargetName="NameLabel" Property="Visibility" Value="Collapsed" />
           <Setter TargetName="NameEditor" Property="Visibility" Value="Visible" />

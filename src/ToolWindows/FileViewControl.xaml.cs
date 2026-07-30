@@ -30,6 +30,7 @@ namespace FileView.ToolWindows
         private FileSystemItem? _pendingSingleSelect;
         private bool _suppressSelectionSync;
         private bool _isCommittingEdit;
+        private CancellationTokenSource? _gitStatusCts;
         private Point _dragStartPoint;
         private bool _isDragging;
         private MultiDirectoryWatcher? _watcher;
@@ -66,16 +67,100 @@ namespace FileView.ToolWindows
         public void Attach()
         {
             Instance = this;
+            VS.Events.DocumentEvents.Saved += OnDocumentSaved;
         }
 
         public void Detach()
         {
+            VS.Events.DocumentEvents.Saved -= OnDocumentSaved;
+
             if (ReferenceEquals(Instance, this))
             {
                 Instance = null;
             }
 
+            CancelGitStatusRefresh();
             DisposeWatcher();
+        }
+
+        /// <summary>
+        /// Editing a file does not change any file name, so the file system watcher never fires
+        /// for it. A save is the moment its Git status can change.
+        /// </summary>
+        private void OnDocumentSaved(string file)
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            QueueGitStatusRefresh();
+        }
+
+        private void OnWatchedFilesChanged(object sender, EventArgs e)
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            QueueGitStatusRefresh();
+        }
+
+        /// <summary>
+        /// Starts a status run, abandoning any run still in flight. Git is only consulted when a
+        /// repository is actually involved, so a plain folder costs nothing.
+        /// </summary>
+        private void QueueGitStatusRefresh()
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+
+            CancelGitStatusRefresh();
+
+            if (_roots.Count == 0)
+            {
+                GitStatusService.Instance.Clear();
+                return;
+            }
+
+            string[] rootPaths = _roots.Select(r => r.FullPath).ToArray();
+            var cts = new CancellationTokenSource();
+            _gitStatusCts = cts;
+
+            RunFireAndForget(async () =>
+            {
+                try
+                {
+                    if (!await GitStatusService.Instance.RefreshAsync(rootPaths, cts.Token))
+                    {
+                        return;
+                    }
+
+                    await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cts.Token);
+
+                    foreach (FileSystemItem root in _roots)
+                    {
+                        root.RefreshGitStatusTree();
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    // Superseded by a newer run.
+                }
+            });
+        }
+
+        private void CancelGitStatusRefresh()
+        {
+            CancellationTokenSource? previous = _gitStatusCts;
+            _gitStatusCts = null;
+
+            if (previous is null)
+            {
+                return;
+            }
+
+            try
+            {
+                previous.Cancel();
+                previous.Dispose();
+            }
+            catch (Exception ex)
+            {
+                ex.LogError();
+            }
         }
 
         internal void LoadRoot(string? rootPath)
@@ -107,6 +192,7 @@ namespace FileView.ToolWindows
                 LoadAdditionalRoots(rootPath!);
 
                 _watcher = new MultiDirectoryWatcher(Dispatcher);
+                _watcher.Changed += OnWatchedFilesChanged;
                 _watcher.Reset(_roots);
             }
             catch (Exception ex)
@@ -116,6 +202,7 @@ namespace FileView.ToolWindows
             }
 
             UpdateEmptyState();
+            QueueGitStatusRefresh();
         }
 
         /// <summary>
@@ -862,7 +949,8 @@ namespace FileView.ToolWindows
                 isDirectory: true,
                 parent: null,
                 isAdditionalRoot: isAdditionalRoot,
-                iconResolver: IconProvider.Instance);
+                iconResolver: IconProvider.Instance,
+                gitStatusResolver: GitStatusService.Instance);
 
             item.Icon = isAdditionalRoot
                 ? KnownMonikers.FolderOpened
@@ -880,8 +968,12 @@ namespace FileView.ToolWindows
 
         private void DisposeWatcher()
         {
-            _watcher?.Dispose();
-            _watcher = null;
+            if (_watcher is not null)
+            {
+                _watcher.Changed -= OnWatchedFilesChanged;
+                _watcher.Dispose();
+                _watcher = null;
+            }
         }
 
         /// <summary>

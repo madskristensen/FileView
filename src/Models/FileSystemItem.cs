@@ -3,7 +3,6 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using FileView.Services;
 using Microsoft.VisualStudio.Imaging.Interop;
-
 namespace FileView.Models
 {
     internal sealed class FileSystemItem : INotifyPropertyChanged
@@ -12,6 +11,7 @@ namespace FileView.Models
 
         private readonly ObservableCollection<FileSystemItem> _children = new ObservableCollection<FileSystemItem>();
         private readonly IIconResolver? _iconResolver;
+        private readonly IGitStatusResolver? _gitStatusResolver;
         private bool _isExpanded;
         private bool _isSelected;
         private bool _isMultiSelected;
@@ -19,6 +19,7 @@ namespace FileView.Models
         private bool _isVisible = true;
         private bool _childrenLoaded;
         private ImageMoniker _icon;
+        private GitStatus _gitStatus;
         private string _name = string.Empty;
 
         private FileSystemItem()
@@ -32,13 +33,15 @@ namespace FileView.Models
             bool isDirectory,
             FileSystemItem? parent = null,
             bool isAdditionalRoot = false,
-            IIconResolver? iconResolver = null)
+            IIconResolver? iconResolver = null,
+            IGitStatusResolver? gitStatusResolver = null)
         {
             FullPath = fullPath;
             IsDirectory = isDirectory;
             Parent = parent;
             IsAdditionalRoot = isAdditionalRoot;
             _iconResolver = iconResolver;
+            _gitStatusResolver = gitStatusResolver;
             _name = PathHelper.GetLeafName(fullPath);
 
             if (isDirectory)
@@ -69,6 +72,15 @@ namespace FileView.Models
         {
             get => _icon;
             set => SetProperty(ref _icon, value);
+        }
+
+        /// <summary>
+        /// The source control state used to colour this row.
+        /// </summary>
+        public GitStatus GitStatus
+        {
+            get => _gitStatus;
+            set => SetProperty(ref _gitStatus, value);
         }
 
         public bool IsExpanded
@@ -335,6 +347,27 @@ namespace FileView.Models
             }
         }
 
+        public void RefreshGitStatus()
+        {
+            if (_gitStatusResolver != null)
+            {
+                GitStatus = _gitStatusResolver.GetStatus(FullPath, IsDirectory);
+            }
+        }
+
+        /// <summary>
+        /// Re-reads the source control state for this item and every materialized descendant.
+        /// </summary>
+        public void RefreshGitStatusTree()
+        {
+            RefreshGitStatus();
+
+            foreach (FileSystemItem descendant in EnumerateLoadedDescendants())
+            {
+                descendant.RefreshGitStatus();
+            }
+        }
+
         private FileSystemItem CreateChild(DirectoryEntry entry)
         {
             var item = new FileSystemItem(
@@ -342,12 +375,15 @@ namespace FileView.Models
                 entry.IsDirectory,
                 parent: this,
                 isAdditionalRoot: false,
-                iconResolver: _iconResolver);
+                iconResolver: _iconResolver,
+                gitStatusResolver: _gitStatusResolver);
 
             if (_iconResolver != null)
             {
                 item.Icon = _iconResolver.GetIcon(entry.FullPath, entry.Name, entry.IsDirectory);
             }
+
+            item.RefreshGitStatus();
 
             return item;
         }

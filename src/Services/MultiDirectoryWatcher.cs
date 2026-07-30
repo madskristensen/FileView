@@ -15,6 +15,12 @@ namespace FileView.Services
             _dispatcher = dispatcher;
         }
 
+        /// <summary>
+        /// Raised on the UI thread when any watched root has finished applying a batch of file
+        /// system changes.
+        /// </summary>
+        public event EventHandler? Changed;
+
         public void Reset(IEnumerable<FileSystemItem> roots)
         {
             DisposeWatchers();
@@ -32,15 +38,22 @@ namespace FileView.Services
                 }
 
                 var watcher = new DirectoryWatcher(root, _dispatcher);
+                watcher.Changed += OnWatcherChanged;
                 watcher.Start();
                 _watchers.Add(watcher);
             }
+        }
+
+        private void OnWatcherChanged(object sender, EventArgs e)
+        {
+            Changed?.Invoke(this, EventArgs.Empty);
         }
 
         private void DisposeWatchers()
         {
             foreach (DirectoryWatcher watcher in _watchers)
             {
+                watcher.Changed -= OnWatcherChanged;
                 watcher.Dispose();
             }
 
