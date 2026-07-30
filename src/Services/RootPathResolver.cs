@@ -41,9 +41,9 @@ namespace FileView.Services
                     return fromDte;
                 }
             }
-            catch
+            catch (Exception ex)
             {
-                // ignore
+                ex.LogError();
             }
 
             // 2) IVsSolution.GetSolutionInfo
@@ -72,9 +72,9 @@ namespace FileView.Services
                     }
                 }
             }
-            catch
+            catch (Exception ex)
             {
-                // ignore
+                ex.LogError();
             }
 
             // 3) Toolkit solution (event arg or current)
@@ -87,9 +87,9 @@ namespace FileView.Services
                     return fromToolkit;
                 }
             }
-            catch
+            catch (Exception ex)
             {
-                // ignore
+                ex.LogError();
             }
 
             return null;
@@ -153,8 +153,9 @@ namespace FileView.Services
 
                 return null;
             }
-            catch
+            catch (Exception ex)
             {
+                ex.LogError();
                 return null;
             }
         }
@@ -171,8 +172,9 @@ namespace FileView.Services
             {
                 current = new DirectoryInfo(Path.GetFullPath(startDirectory));
             }
-            catch
+            catch (Exception ex)
             {
+                ex.LogError();
                 return null;
             }
 
@@ -199,7 +201,7 @@ namespace FileView.Services
 
             foreach (string candidate in SolutionExtensions)
             {
-                if (extension.Equals(candidate, StringComparison.OrdinalIgnoreCase))
+                if (extension!.Equals(candidate, StringComparison.OrdinalIgnoreCase))
                 {
                     return true;
                 }
@@ -239,8 +241,9 @@ namespace FileView.Services
                     return solutionPath;
                 }
             }
-            catch
+            catch (Exception ex)
             {
+                ex.LogError();
             }
 
             return null;

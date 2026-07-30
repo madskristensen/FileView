@@ -13,76 +13,84 @@ or get the latest CI build from [Open VSIX Gallery][vsixgallery].
 
 ----------------------------------------------
 
-**Browse the real file system next to Solution Explorer.** File View is a
-tool window that shows a tree of files and folders for your open solution -
-or the containing Git repository when one exists.
+**Your project is more than the files in your solution.** READMEs, docs,
+scripts, CI workflows, Dockerfiles, config - they all live in your repo,
+and none of them show up in Solution Explorer.
 
-## Open File View
+File View puts the whole thing one click away, without leaving Visual
+Studio and without alt-tabbing to File Explorer.
 
-Use **View > File View**. The window does not auto-open. When you show it
-with a solution already loaded, it resolves the root and loads the tree.
+![File View](art/fileview-window.png)
 
-## Smart root folder
+## Stop alt-tabbing to File Explorer
 
-1. Locate the open solution (`.sln`, `.slnx`, or `.slnf`).
-2. Walk up for a `.git` folder or file.
-3. Prefer the Git root when found; otherwise use the solution folder.
+Every file in your repository is right there in a familiar tree. Open a
+`.yaml` workflow, tweak a build script, or read the README without
+switching apps or hunting for the folder on disk.
 
-## Solution Explorer-style tree
+It finds the right starting point automatically: your Git repository root
+when you have one, the solution folder when you don't. So you see the
+project the way it actually exists on disk - not a filtered view of it.
 
-- Lazy-loaded folders (children load on expand)
-- Icons from Visual Studio (`IVsImageService2`) plus special monikers for
-  known folders such as `.git`, `.vs`, `.github`, and `node_modules`
-- Native tool-window search
-- VS theming so the tree matches Light, Dark, and Blue themes
+## See your docs next to your code
 
-## Toolbar
+Documentation usually lives outside the solution, which means it's out of
+sight and quickly out of date. Add your `docs` folder as a second root and
+it sits right next to your code, so updating the docs becomes part of the
+change instead of a separate errand.
 
-| Command | Action |
-| ------- | ------ |
-| Refresh | Reload the tree from disk |
-| Add Folder | Add another root folder from anywhere on disk |
+## Work across multiple repos at once
 
-## Extra roots and `.folders.json`
+Microservices, a shared library, a separate front end - real work often
+spans repositories. Add each one as its own root folder and browse them
+side by side in a single tree.
 
-Use **Add Folder** to pin additional directories into the tree. Paths are
-saved relative to the primary root in `.folders.json` at that root:
+No more juggling Visual Studio windows just to copy a config file from one
+repo to another, or to check how the other service handles the same
+problem.
 
-```json
-{
-  "folders": [
-    "../shared",
-    "D:/tools/scripts"
-  ]
-}
-```
+Your extra folders are remembered per repository in a small
+`.folders.json` file at the root, so the layout is there again next time -
+and you can commit it so your whole team gets the same view.
 
-If the file is missing, File View still shows the solution or Git root.
-Additional roots can be removed from the tree via the context menu without
-deleting them from disk.
+## Find any file fast
 
-## Context menu
+Type in the search box and the tree filters as you go, matching folders
+expand automatically. It's the quickest way to answer "where does that
+file live again?" for the files Solution Explorer never showed you.
 
-Right-click files and folders for common actions:
+Search runs in the background and skips the folders you never want to dig
+through anyway - `node_modules`, `bin`, `obj`, `packages`, and the `.git`
+directory - so it stays instant even on a large repository. Clearing the
+search puts the tree back the way you had it.
 
-- Open
-- Open in File Explorer
-- Open in VS Code
-- Copy Path / Copy Relative Path
-- Delete (moves to the Recycle Bin)
-- Refresh (folders)
-- Remove from File View (additional roots only)
+## Do the obvious things with a right-click
 
-## Drag and drop
+Open a file in the editor, reveal it in File Explorer, open it in VS Code,
+copy its full or relative path, or delete it - safely, to the Recycle Bin,
+so nothing is lost to a misclick.
 
-- Drag files and folders out of File View (standard `FileDrop`)
-- Drop from File Explorer or Solution Explorer into a folder in the tree
-- Hold Ctrl to copy; otherwise move when allowed
+## Move files without ceremony
 
-## Live updates
+Drag files between folders to reorganize your repo. Drag them out to File
+Explorer, or drop files in from File Explorer or Solution Explorer. Hold
+**Ctrl** to copy instead of move.
 
-File system watchers keep expanded folders in sync when files change on
-disk.
+## Always current, always at home
+
+The tree keeps itself in sync when files change on disk, whether the change
+came from a build, a Git checkout, or another tool. And it matches your
+Visual Studio theme - Light, Dark, or Blue - so it looks like it shipped
+with the IDE.
+
+## Getting started
+
+1. Install the extension and restart Visual Studio.
+2. Open your solution.
+3. Choose **View > File View**.
+
+That's it. Click **Add Folder** in the toolbar whenever you want another
+root in the tree, and **Refresh** to reload from disk.
 
 ## Get involved
 

@@ -1,5 +1,4 @@
-﻿using System.Collections.Generic;
-using System.IO;
+﻿using System.IO;
 using System.Windows.Threading;
 using FileView.Models;
 
@@ -19,6 +18,11 @@ namespace FileView.Services
         public void Reset(IEnumerable<FileSystemItem> roots)
         {
             DisposeWatchers();
+
+            if (_disposed)
+            {
+                return;
+            }
 
             foreach (FileSystemItem root in roots)
             {

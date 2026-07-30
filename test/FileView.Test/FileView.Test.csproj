@@ -15,6 +15,13 @@
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageReference Include="MSTest.TestAdapter" Version="3.9.3" />
     <PackageReference Include="MSTest.TestFramework" Version="3.9.3" />
+
+    <!--
+      FileView.csproj excludes the Visual Studio runtime assemblies because the IDE supplies them.
+      Tests run outside the IDE, so the toolkit is referenced here with its runtime assets to make
+      types such as ImageMoniker resolvable.
+    -->
+    <PackageReference Include="Community.VisualStudio.Toolkit.17" Version="17.0.551" />
   </ItemGroup>
 
   <ItemGroup>

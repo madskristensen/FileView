@@ -1,21 +1,12 @@
-﻿using System.Collections.Concurrent;
-using System.Collections.Generic;
-using FileView.Models;
+﻿using System.IO;
 using Microsoft.VisualStudio.Imaging;
 using Microsoft.VisualStudio.Imaging.Interop;
-using Microsoft.VisualStudio.Shell;
 using Microsoft.VisualStudio.Shell.Interop;
 
 namespace FileView.Services
 {
-    internal static class IconProvider
+    internal sealed class IconProvider : IIconResolver
     {
-        private static readonly ConcurrentDictionary<string, ImageMoniker> FolderMonikerCache =
-            new ConcurrentDictionary<string, ImageMoniker>(StringComparer.OrdinalIgnoreCase);
-
-        private static readonly ConcurrentDictionary<string, ImageMoniker> FileMonikerCache =
-            new ConcurrentDictionary<string, ImageMoniker>(StringComparer.OrdinalIgnoreCase);
-
         private static readonly Dictionary<string, ImageMoniker> SpecialFolders =
             new Dictionary<string, ImageMoniker>(StringComparer.OrdinalIgnoreCase)
             {
@@ -35,17 +26,27 @@ namespace FileView.Services
                 [".idea"] = KnownMonikers.FolderClosed,
             };
 
-        public static ImageMoniker GetMoniker(FileSystemItem item)
+        // Plain dictionaries: every member asserts the UI thread, so there is nothing to
+        // synchronize against.
+        private readonly Dictionary<string, ImageMoniker> _folderCache =
+            new Dictionary<string, ImageMoniker>(StringComparer.OrdinalIgnoreCase);
+
+        private readonly Dictionary<string, ImageMoniker> _fileCache =
+            new Dictionary<string, ImageMoniker>(StringComparer.OrdinalIgnoreCase);
+
+        public static IconProvider Instance { get; } = new IconProvider();
+
+        public ImageMoniker GetIcon(string fullPath, string name, bool isDirectory)
         {
             ThreadHelper.ThrowIfNotOnUIThread();
-            return item.IsDirectory ? GetFolderMoniker(item.Name) : GetFileMoniker(item.FullPath);
+            return isDirectory ? GetFolderMoniker(name) : GetFileMoniker(fullPath);
         }
 
-        public static ImageMoniker GetFolderMoniker(string folderName)
+        public ImageMoniker GetFolderMoniker(string folderName)
         {
             ThreadHelper.ThrowIfNotOnUIThread();
 
-            if (FolderMonikerCache.TryGetValue(folderName, out ImageMoniker cached))
+            if (_folderCache.TryGetValue(folderName, out ImageMoniker cached))
             {
                 return cached;
             }
@@ -54,18 +55,22 @@ namespace FileView.Services
                 ? special
                 : KnownMonikers.FolderClosed;
 
-            FolderMonikerCache[folderName] = moniker;
+            _folderCache[folderName] = moniker;
             return moniker;
         }
 
-        public static ImageMoniker GetFileMoniker(string filePath)
+        public ImageMoniker GetFileMoniker(string filePath)
         {
             ThreadHelper.ThrowIfNotOnUIThread();
 
-            string extension = System.IO.Path.GetExtension(filePath);
-            string cacheKey = string.IsNullOrEmpty(extension) ? ".__noext" : extension;
+            // Extensionless files (LICENSE, Dockerfile, Makefile) each get their own icon, so
+            // they are cached by name instead of sharing a single "no extension" slot.
+            string extension = Path.GetExtension(filePath);
+            string cacheKey = string.IsNullOrEmpty(extension)
+                ? "name:" + PathHelper.GetLeafName(filePath)
+                : extension;
 
-            if (FileMonikerCache.TryGetValue(cacheKey, out ImageMoniker cached))
+            if (_fileCache.TryGetValue(cacheKey, out ImageMoniker cached))
             {
                 return cached;
             }
@@ -82,14 +87,14 @@ namespace FileView.Services
                     }
                 }
             }
-            catch
+            catch (Exception ex)
             {
+                ex.LogError();
                 moniker = KnownMonikers.Document;
             }
 
-            FileMonikerCache[cacheKey] = moniker;
+            _fileCache[cacheKey] = moniker;
             return moniker;
         }
     }
 }
-

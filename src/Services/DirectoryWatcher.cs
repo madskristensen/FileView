@@ -1,5 +1,4 @@
-﻿using System.Collections.Generic;
-using System.IO;
+﻿using System.IO;
 using System.Windows.Threading;
 using FileView.Models;
 
@@ -7,11 +6,29 @@ namespace FileView.Services
 {
     internal sealed class DirectoryWatcher : IDisposable
     {
+        /// <summary>
+        /// A build can touch thousands of files at once. The default 8 KB buffer overflows long
+        /// before the debounce interval elapses, which silently stops notifications.
+        /// </summary>
+        private const int BufferSize = 64 * 1024;
+
+        /// <summary>
+        /// Past this many distinct directories it is cheaper to refresh the loaded tree once
+        /// than to walk each directory individually.
+        /// </summary>
+        private const int MaxPendingDirectories = 256;
+
+        private static readonly TimeSpan DebounceInterval = TimeSpan.FromMilliseconds(400);
+
         private readonly FileSystemItem _root;
         private readonly Dispatcher _dispatcher;
+        private readonly HashSet<string> _pendingDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly object _gate = new object();
+
         private FileSystemWatcher? _watcher;
         private DispatcherTimer? _debounceTimer;
-        private readonly HashSet<string> _pendingDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private bool _refreshScheduled;
+        private bool _refreshAll;
         private bool _disposed;
 
         public DirectoryWatcher(FileSystemItem root, Dispatcher dispatcher)
@@ -22,28 +39,71 @@ namespace FileView.Services
 
         public void Start()
         {
-            if (!Directory.Exists(_root.FullPath))
+            if (_disposed || !Directory.Exists(_root.FullPath))
             {
                 return;
             }
 
-            _watcher = new FileSystemWatcher(_root.FullPath)
-            {
-                IncludeSubdirectories = true,
-                NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite
-            };
-
-            _watcher.Created += OnChanged;
-            _watcher.Deleted += OnChanged;
-            _watcher.Renamed += OnRenamed;
-            _watcher.Changed += OnChanged;
-            _watcher.EnableRaisingEvents = true;
-
             _debounceTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher)
             {
-                Interval = TimeSpan.FromMilliseconds(400)
+                Interval = DebounceInterval
             };
             _debounceTimer.Tick += OnDebounceTick;
+
+            CreateWatcher();
+        }
+
+        private void CreateWatcher()
+        {
+            try
+            {
+                var watcher = new FileSystemWatcher(_root.FullPath)
+                {
+                    IncludeSubdirectories = true,
+                    InternalBufferSize = BufferSize,
+
+                    // Only names matter to a file tree. Watching LastWrite would refresh a
+                    // directory on every file save for no visible benefit.
+                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName
+                };
+
+                watcher.Created += OnChanged;
+                watcher.Deleted += OnChanged;
+                watcher.Renamed += OnRenamed;
+                watcher.Error += OnError;
+                watcher.EnableRaisingEvents = true;
+
+                _watcher = watcher;
+            }
+            catch (Exception ex)
+            {
+                ex.LogError();
+            }
+        }
+
+        private void DisposeWatcher()
+        {
+            FileSystemWatcher? watcher = _watcher;
+            _watcher = null;
+
+            if (watcher is null)
+            {
+                return;
+            }
+
+            try
+            {
+                watcher.EnableRaisingEvents = false;
+                watcher.Created -= OnChanged;
+                watcher.Deleted -= OnChanged;
+                watcher.Renamed -= OnRenamed;
+                watcher.Error -= OnError;
+                watcher.Dispose();
+            }
+            catch (Exception ex)
+            {
+                ex.LogError();
+            }
         }
 
         private void OnChanged(object sender, FileSystemEventArgs e)
@@ -57,6 +117,28 @@ namespace FileView.Services
             QueueRefresh(Path.GetDirectoryName(e.OldFullPath));
         }
 
+        /// <summary>
+        /// Raised when the notification buffer overflows. Events have been lost, so the whole
+        /// loaded tree is rebuilt and the watcher is recreated.
+        /// </summary>
+        private void OnError(object sender, ErrorEventArgs e)
+        {
+            e.GetException().LogError();
+
+            if (_disposed)
+            {
+                return;
+            }
+
+            lock (_gate)
+            {
+                _refreshAll = true;
+                _pendingDirs.Clear();
+            }
+
+            ScheduleTick(restartWatcher: true);
+        }
+
         private void QueueRefresh(string? directory)
         {
             if (string.IsNullOrEmpty(directory) || _disposed)
@@ -64,91 +146,98 @@ namespace FileView.Services
                 return;
             }
 
-            lock (_pendingDirs)
+            lock (_gate)
             {
-                _pendingDirs.Add(directory!);
+                if (_pendingDirs.Count >= MaxPendingDirectories)
+                {
+                    _refreshAll = true;
+                    _pendingDirs.Clear();
+                }
+                else if (!_refreshAll)
+                {
+                    _pendingDirs.Add(directory!);
+                }
             }
 
-            _dispatcher.BeginInvoke(new Action(() =>
+            ScheduleTick(restartWatcher: false);
+        }
+
+        /// <summary>
+        /// Posts at most one dispatcher callback per debounce window. Without this gate a build
+        /// queues one UI operation per file system event.
+        /// </summary>
+        private void ScheduleTick(bool restartWatcher)
+        {
+            lock (_gate)
             {
-                if (_debounceTimer is null || _disposed)
+                if (_refreshScheduled)
                 {
                     return;
                 }
 
-                _debounceTimer.Stop();
-                _debounceTimer.Start();
+                _refreshScheduled = true;
+            }
+
+            // VSTHRD001/VSTHRD110: the WPF DispatcherTimer below can only be touched from the
+            // thread that owns it, so the dispatcher must be used here rather than the
+            // JoinableTaskFactory. The callback is intentionally not awaited.
+#pragma warning disable VSTHRD001, VSTHRD110
+            _dispatcher.BeginInvoke(new Action(() =>
+            {
+                lock (_gate)
+                {
+                    _refreshScheduled = false;
+                }
+
+                if (_disposed)
+                {
+                    return;
+                }
+
+                if (restartWatcher)
+                {
+                    DisposeWatcher();
+                    CreateWatcher();
+                }
+
+                _debounceTimer?.Stop();
+                _debounceTimer?.Start();
             }));
+#pragma warning restore VSTHRD001, VSTHRD110
         }
 
         private void OnDebounceTick(object? sender, EventArgs e)
         {
+            ThreadHelper.ThrowIfNotOnUIThread();
+
             _debounceTimer?.Stop();
 
-            List<string> dirs;
-            lock (_pendingDirs)
+            if (_disposed)
             {
+                return;
+            }
+
+            bool refreshAll;
+            List<string> dirs;
+
+            lock (_gate)
+            {
+                refreshAll = _refreshAll;
+                _refreshAll = false;
                 dirs = new List<string>(_pendingDirs);
                 _pendingDirs.Clear();
             }
 
-            foreach (string dir in dirs)
+            if (refreshAll)
             {
-                RefreshDirectory(dir);
-            }
-        }
-
-        private void RefreshDirectory(string directory)
-        {
-            if (string.Equals(directory, _root.FullPath, StringComparison.OrdinalIgnoreCase))
-            {
-                if (_root.ChildrenLoaded)
-                {
-                    _root.RefreshChildren();
-                }
-
+                _root.RefreshLoadedTree();
                 return;
             }
 
-            FileSystemItem? node = FindLoadedDirectory(_root, directory);
-            if (node != null && node.ChildrenLoaded)
+            foreach (string dir in dirs)
             {
-                node.RefreshChildren();
+                _root.FindLoadedDirectory(dir)?.RefreshChildren();
             }
-        }
-
-        private static FileSystemItem? FindLoadedDirectory(FileSystemItem current, string path)
-        {
-            if (string.Equals(current.FullPath, path, StringComparison.OrdinalIgnoreCase))
-            {
-                return current;
-            }
-
-            if (!current.ChildrenLoaded)
-            {
-                return null;
-            }
-
-            foreach (FileSystemItem child in current.Children)
-            {
-                if (!child.IsDirectory)
-                {
-                    continue;
-                }
-
-                string childPath = child.FullPath.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-                if (path.StartsWith(childPath, StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(child.FullPath, path, StringComparison.OrdinalIgnoreCase))
-                {
-                    FileSystemItem? found = FindLoadedDirectory(child, path);
-                    if (found != null)
-                    {
-                        return found;
-                    }
-                }
-            }
-
-            return null;
         }
 
         public void Dispose()
@@ -167,17 +256,7 @@ namespace FileView.Services
                 _debounceTimer = null;
             }
 
-            if (_watcher != null)
-            {
-                _watcher.EnableRaisingEvents = false;
-                _watcher.Created -= OnChanged;
-                _watcher.Deleted -= OnChanged;
-                _watcher.Renamed -= OnRenamed;
-                _watcher.Changed -= OnChanged;
-                _watcher.Dispose();
-                _watcher = null;
-            }
+            DisposeWatcher();
         }
     }
 }
-

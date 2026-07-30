@@ -39,7 +39,6 @@ namespace FileView
         private void OnAfterCloseSolution()
         {
             ThreadHelper.ThrowIfNotOnUIThread();
-            FileViewControl.PendingRootPath = null;
             FileViewControl.Instance?.Clear();
         }
 
@@ -51,12 +50,11 @@ namespace FileView
                 await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
 
                 // Primary root always loads; .folders.json only adds extras when present.
-                FileViewControl.PendingRootPath = root;
                 FileViewControl.Instance?.LoadRoot(root);
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine("[FileView] Reload failed: " + ex);
+                await ex.LogAsync();
             }
         }
 

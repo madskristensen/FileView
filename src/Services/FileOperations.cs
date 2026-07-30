@@ -45,24 +45,16 @@ namespace FileView.Services
 
         public static void OpenInExplorer(FileSystemItem item)
         {
-            if (item.IsDirectory)
+            string arguments = item.IsDirectory
+                ? "\"" + item.FullPath + "\""
+                : "/select,\"" + item.FullPath + "\"";
+
+            StartProcess(new ProcessStartInfo
             {
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = "explorer.exe",
-                    Arguments = "\"" + item.FullPath + "\"",
-                    UseShellExecute = true
-                });
-            }
-            else
-            {
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = "explorer.exe",
-                    Arguments = "/select,\"" + item.FullPath + "\"",
-                    UseShellExecute = true
-                });
-            }
+                FileName = "explorer.exe",
+                Arguments = arguments,
+                UseShellExecute = true
+            });
         }
 
         public static void OpenInVSCode(FileSystemItem item)
@@ -74,7 +66,7 @@ namespace FileView.Services
                 return;
             }
 
-            Process.Start(new ProcessStartInfo
+            StartProcess(new ProcessStartInfo
             {
                 FileName = codePath,
                 Arguments = "\"" + item.FullPath + "\"",
@@ -85,7 +77,7 @@ namespace FileView.Services
 
         public static void CopyPath(FileSystemItem item)
         {
-            Clipboard.SetText(item.FullPath);
+            SetClipboardText(item.FullPath);
         }
 
         public static void CopyRelativePath(FileSystemItem item, string? rootPath)
@@ -96,7 +88,48 @@ namespace FileView.Services
                 return;
             }
 
-            Clipboard.SetText(GetRelativePath(rootPath!, item.FullPath));
+            string relative;
+            try
+            {
+                relative = PathHelper.GetRelativePath(rootPath!, item.FullPath);
+            }
+            catch (Exception ex)
+            {
+                ex.LogError();
+                relative = item.FullPath;
+            }
+
+            SetClipboardText(relative);
+        }
+
+        /// <summary>
+        /// The clipboard is a shared OS resource and is regularly locked by other processes, so
+        /// a failure here must never surface as an unhandled exception on the UI thread.
+        /// </summary>
+        private static void SetClipboardText(string text)
+        {
+            try
+            {
+                Clipboard.SetText(text);
+            }
+            catch (Exception ex)
+            {
+                ex.LogError();
+                VS.MessageBox.ShowError("File View", "Could not copy to the clipboard. Another application may be using it.");
+            }
+        }
+
+        private static void StartProcess(ProcessStartInfo startInfo)
+        {
+            try
+            {
+                Process.Start(startInfo);
+            }
+            catch (Exception ex)
+            {
+                ex.LogError();
+                VS.MessageBox.ShowError("File View", "Could not start '" + startInfo.FileName + "': " + ex.Message);
+            }
         }
 
         public static async Task<bool> DeleteAsync(FileSystemItem item)
@@ -119,6 +152,7 @@ namespace FileView.Services
             }
             catch (Exception ex)
             {
+                await ex.LogAsync();
                 await VS.MessageBox.ShowErrorAsync("File View", "Failed to delete: " + ex.Message);
                 return false;
             }
@@ -126,12 +160,17 @@ namespace FileView.Services
 
         public static void Move(string sourcePath, string destinationDirectory)
         {
-            string name = Path.GetFileName(sourcePath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            string name = PathHelper.GetLeafName(sourcePath);
             string dest = Path.Combine(destinationDirectory, name);
 
             if (string.Equals(sourcePath, dest, StringComparison.OrdinalIgnoreCase))
             {
                 return;
+            }
+
+            if (File.Exists(dest) || Directory.Exists(dest))
+            {
+                throw new IOException("'" + name + "' already exists in the destination folder.");
             }
 
             if (Directory.Exists(sourcePath))
@@ -146,8 +185,8 @@ namespace FileView.Services
 
         public static void Copy(string sourcePath, string destinationDirectory)
         {
-            string name = Path.GetFileName(sourcePath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-            string dest = GetUniquePath(Path.Combine(destinationDirectory, name));
+            string name = PathHelper.GetLeafName(sourcePath);
+            string dest = PathHelper.GetUniquePath(Path.Combine(destinationDirectory, name));
 
             if (Directory.Exists(sourcePath))
             {
@@ -190,29 +229,6 @@ namespace FileView.Services
             {
                 CopyDirectory(dir, Path.Combine(destDir, Path.GetFileName(dir)));
             }
-        }
-
-        private static string GetUniquePath(string path)
-        {
-            if (!File.Exists(path) && !Directory.Exists(path))
-            {
-                return path;
-            }
-
-            string dir = Path.GetDirectoryName(path) ?? string.Empty;
-            string name = Path.GetFileNameWithoutExtension(path);
-            string ext = Path.GetExtension(path);
-            int i = 1;
-            string candidate;
-            do
-            {
-                string suffix = i == 1 ? " - Copy" : " - Copy (" + i + ")";
-                candidate = Path.Combine(dir, name + suffix + ext);
-                i++;
-            }
-            while (File.Exists(candidate) || Directory.Exists(candidate));
-
-            return candidate;
         }
 
         private static string? FindVSCode()
@@ -259,31 +275,13 @@ namespace FileView.Services
                         return candidate;
                     }
                 }
-                catch
+                catch (Exception ex)
                 {
+                    ex.LogError();
                 }
             }
 
             return null;
-        }
-
-        private static string GetRelativePath(string relativeTo, string path)
-        {
-            var fromUri = new Uri(AppendDirectorySeparatorChar(relativeTo));
-            var toUri = new Uri(path);
-            return Uri.UnescapeDataString(fromUri.MakeRelativeUri(toUri).ToString())
-                .Replace('/', Path.DirectorySeparatorChar);
-        }
-
-        private static string AppendDirectorySeparatorChar(string path)
-        {
-            if (!path.EndsWith(Path.DirectorySeparatorChar.ToString()) &&
-                !path.EndsWith(Path.AltDirectorySeparatorChar.ToString()))
-            {
-                return path + Path.DirectorySeparatorChar;
-            }
-
-            return path;
         }
     }
 }

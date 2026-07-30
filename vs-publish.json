@@ -6,7 +6,12 @@
     "internalName": "FileView",
     "tags": [ "files", "explorer", "git", "tool window", "filesystem" ]
   },
-  "assetFiles": [],
+  "assetFiles": [
+    {
+      "pathOnDisk": "art/fileview-window.png",
+      "targetPath": "art/fileview-window.png"
+    }
+  ],
   "overview": "README.md",
   "publisher": "MadsKristensen",
   "repo": "https://github.com/madskristensen/FileView"

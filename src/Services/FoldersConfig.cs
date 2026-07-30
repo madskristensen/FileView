@@ -1,12 +1,27 @@
-﻿using System.Collections.Generic;
-using System.IO;
+﻿using System.IO;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace FileView.Services
 {
     internal static class FoldersConfig
     {
         public const string FileName = ".folders.json";
+
+        private static readonly UTF8Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+
+        private static readonly JsonSerializerOptions ReadOptions = new JsonSerializerOptions
+        {
+            AllowTrailingCommas = true,
+            ReadCommentHandling = JsonCommentHandling.Skip,
+            PropertyNameCaseInsensitive = true,
+        };
+
+        private static readonly JsonSerializerOptions WriteOptions = new JsonSerializerOptions
+        {
+            WriteIndented = true,
+        };
 
         public static string GetConfigPath(string baseRoot)
         {
@@ -24,10 +39,25 @@ namespace FileView.Services
                 }
 
                 string text = File.ReadAllText(path);
-                return ParseFoldersArray(text);
+                if (string.IsNullOrWhiteSpace(text))
+                {
+                    return Array.Empty<string>();
+                }
+
+                FoldersDocument? document = JsonSerializer.Deserialize<FoldersDocument>(text, ReadOptions);
+                if (document?.Folders is null)
+                {
+                    return Array.Empty<string>();
+                }
+
+                return document.Folders
+                    .Where(p => !string.IsNullOrWhiteSpace(p))
+                    .Select(p => p!.Trim())
+                    .ToList();
             }
-            catch
+            catch (Exception ex)
             {
+                ex.LogError();
                 return Array.Empty<string>();
             }
         }
@@ -35,7 +65,6 @@ namespace FileView.Services
         public static void SaveRelativePaths(string baseRoot, IEnumerable<string> relativePaths)
         {
             Directory.CreateDirectory(baseRoot);
-            string path = GetConfigPath(baseRoot);
 
             var folders = relativePaths
                 .Where(p => !string.IsNullOrWhiteSpace(p))
@@ -44,40 +73,31 @@ namespace FileView.Services
                 .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
-            var sb = new StringBuilder();
-            sb.AppendLine("{");
-            sb.AppendLine("  \"folders\": [");
-            for (int i = 0; i < folders.Count; i++)
-            {
-                string comma = i < folders.Count - 1 ? "," : string.Empty;
-                sb.Append("    \"").Append(EscapeJson(folders[i])).Append('"').AppendLine(comma);
-            }
-            sb.AppendLine("  ]");
-            sb.AppendLine("}");
-
-            File.WriteAllText(path, sb.ToString(), Encoding.UTF8);
+            string json = JsonSerializer.Serialize(new FoldersDocument { Folders = folders }, WriteOptions);
+            File.WriteAllText(GetConfigPath(baseRoot), json, Utf8NoBom);
         }
 
+        /// <summary>
+        /// Converts an absolute folder into the form stored in the config file: relative to the
+        /// primary root when possible, otherwise the absolute path.
+        /// </summary>
         public static string ToStoragePath(string baseRoot, string absoluteFolder)
         {
             try
             {
-                var fromUri = new Uri(AppendSep(baseRoot));
-                var toUri = new Uri(AppendSep(absoluteFolder));
-                string relative = Uri.UnescapeDataString(fromUri.MakeRelativeUri(toUri).ToString())
-                    .Replace('/', Path.DirectorySeparatorChar)
-                    .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                string relative = PathHelper.TrimTrailingSeparator(
+                    PathHelper.GetRelativePath(baseRoot, absoluteFolder));
 
                 if (string.IsNullOrEmpty(relative) || relative == ".")
                 {
                     return absoluteFolder;
                 }
 
-                // Prefer relative form; fall back to absolute for different roots
                 return relative;
             }
-            catch
+            catch (Exception ex)
             {
+                ex.LogError();
                 return absoluteFolder;
             }
         }
@@ -89,83 +109,26 @@ namespace FileView.Services
                 return null;
             }
 
-            string normalized = storedPath.Replace('/', Path.DirectorySeparatorChar);
-            if (Path.IsPathRooted(normalized))
+            try
             {
-                return Path.GetFullPath(normalized);
-            }
+                string normalized = storedPath.Replace('/', Path.DirectorySeparatorChar);
 
-            return Path.GetFullPath(Path.Combine(baseRoot, normalized));
+                return Path.IsPathRooted(normalized)
+                    ? Path.GetFullPath(normalized)
+                    : Path.GetFullPath(Path.Combine(baseRoot, normalized));
+            }
+            catch (Exception ex)
+            {
+                // A malformed entry must never prevent the rest of the tree from loading.
+                ex.LogError();
+                return null;
+            }
         }
 
-        private static List<string> ParseFoldersArray(string json)
+        private sealed class FoldersDocument
         {
-            var result = new List<string>();
-            int foldersIdx = json.IndexOf("\"folders\"", StringComparison.OrdinalIgnoreCase);
-            if (foldersIdx < 0)
-            {
-                return result;
-            }
-
-            int arrayStart = json.IndexOf('[', foldersIdx);
-            int arrayEnd = json.IndexOf(']', arrayStart + 1);
-            if (arrayStart < 0 || arrayEnd < 0)
-            {
-                return result;
-            }
-
-            string body = json.Substring(arrayStart + 1, arrayEnd - arrayStart - 1);
-            int i = 0;
-            while (i < body.Length)
-            {
-                int q1 = body.IndexOf('"', i);
-                if (q1 < 0)
-                {
-                    break;
-                }
-
-                int q2 = q1 + 1;
-                var sb = new StringBuilder();
-                while (q2 < body.Length)
-                {
-                    char c = body[q2];
-                    if (c == '\\' && q2 + 1 < body.Length)
-                    {
-                        sb.Append(body[q2 + 1]);
-                        q2 += 2;
-                        continue;
-                    }
-
-                    if (c == '"')
-                    {
-                        break;
-                    }
-
-                    sb.Append(c);
-                    q2++;
-                }
-
-                result.Add(sb.ToString());
-                i = q2 + 1;
-            }
-
-            return result;
-        }
-
-        private static string EscapeJson(string value)
-        {
-            return value.Replace("\\", "\\\\").Replace("\"", "\\\"");
-        }
-
-        private static string AppendSep(string path)
-        {
-            if (!path.EndsWith(Path.DirectorySeparatorChar.ToString()) &&
-                !path.EndsWith(Path.AltDirectorySeparatorChar.ToString()))
-            {
-                return path + Path.DirectorySeparatorChar;
-            }
-
-            return path;
+            [JsonPropertyName("folders")]
+            public List<string>? Folders { get; set; }
         }
     }
 }

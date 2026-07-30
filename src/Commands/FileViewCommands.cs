@@ -136,10 +136,11 @@ namespace FileView
     [Command(PackageIds.RefreshCommand)]
     internal sealed class RefreshCommand : BaseCommand<RefreshCommand>
     {
-        protected override Task ExecuteAsync(OleMenuCmdEventArgs e)
+        protected override async Task ExecuteAsync(OleMenuCmdEventArgs e)
         {
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+
             FileViewCommandHelpers.Control?.Refresh();
-            return Task.CompletedTask;
         }
     }
 
@@ -151,10 +152,11 @@ namespace FileView
             Command.Enabled = !string.IsNullOrEmpty(FileViewCommandHelpers.Control?.RootPath);
         }
 
-        protected override Task ExecuteAsync(OleMenuCmdEventArgs e)
+        protected override async Task ExecuteAsync(OleMenuCmdEventArgs e)
         {
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+
             FileViewCommandHelpers.Control?.AddFolder();
-            return Task.CompletedTask;
         }
     }
 

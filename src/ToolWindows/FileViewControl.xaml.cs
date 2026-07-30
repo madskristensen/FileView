@@ -1,7 +1,8 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.Text;
 using System.IO;
+using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Forms;
@@ -25,6 +26,7 @@ namespace FileView.ToolWindows
         private bool _isDragging;
         private MultiDirectoryWatcher? _watcher;
         private string? _baseRootPath;
+        private HashSet<string>? _preSearchExpanded;
 
         public FileViewControl()
         {
@@ -45,16 +47,9 @@ namespace FileView.ToolWindows
 
         internal static FileViewControl? Instance { get; private set; }
 
-        /// <summary>
-        /// Last resolved solution/git root. Applied when the tool window attaches,
-        /// so solution-open reload works even if the window was not open yet.
-        /// </summary>
-        internal static string? PendingRootPath { get; set; }
-
         internal FileSystemItem? RightClickedNode => _rightClickedNode;
 
-        internal FileSystemItem? SelectedNode =>
-            FileTree.SelectedItem as FileSystemItem ?? _rightClickedNode;
+        internal FileSystemItem? SelectedNode => FileTree.SelectedItem as FileSystemItem;
 
         internal string? RootPath => _baseRootPath;
 
@@ -80,8 +75,8 @@ namespace FileView.ToolWindows
             try
             {
                 DisposeWatcher();
-                PendingRootPath = rootPath;
                 _baseRootPath = rootPath;
+                _preSearchExpanded = null;
                 _roots.Clear();
                 _additionalAbsoluteRoots.Clear();
 
@@ -98,9 +93,33 @@ namespace FileView.ToolWindows
                 primary.IsExpanded = true;
                 _roots.Add(primary);
 
-                foreach (string stored in FoldersConfig.LoadRelativePaths(rootPath!))
+                LoadAdditionalRoots(rootPath!);
+
+                _watcher = new MultiDirectoryWatcher(Dispatcher);
+                _watcher.Reset(_roots);
+            }
+            catch (Exception ex)
+            {
+                ex.LogError();
+                _roots.Clear();
+            }
+
+            UpdateEmptyState();
+        }
+
+        /// <summary>
+        /// Adds the extra roots from .folders.json. Each entry is isolated so a single malformed
+        /// path cannot prevent the primary root from loading.
+        /// </summary>
+        private void LoadAdditionalRoots(string rootPath)
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+
+            foreach (string stored in FoldersConfig.LoadRelativePaths(rootPath))
+            {
+                try
                 {
-                    string? absolute = FoldersConfig.ToAbsolutePath(rootPath!, stored);
+                    string? absolute = FoldersConfig.ToAbsolutePath(rootPath, stored);
                     if (absolute is null || !Directory.Exists(absolute))
                     {
                         continue;
@@ -122,17 +141,11 @@ namespace FileView.ToolWindows
                     extra.IsExpanded = true;
                     _roots.Add(extra);
                 }
-
-                _watcher = new MultiDirectoryWatcher(Dispatcher);
-                _watcher.Reset(_roots);
+                catch (Exception ex)
+                {
+                    ex.LogError();
+                }
             }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine("[FileView] LoadRoot failed: " + ex);
-                _roots.Clear();
-            }
-
-            UpdateEmptyState();
         }
 
         internal void Clear()
@@ -141,11 +154,15 @@ namespace FileView.ToolWindows
             _roots.Clear();
             _additionalAbsoluteRoots.Clear();
             _baseRootPath = null;
+            _rightClickedNode = null;
+            _preSearchExpanded = null;
             UpdateEmptyState();
         }
 
         internal void Refresh()
         {
+            ThreadHelper.ThrowIfNotOnUIThread();
+
             if (!string.IsNullOrEmpty(_baseRootPath))
             {
                 LoadRoot(_baseRootPath);
@@ -176,7 +193,7 @@ namespace FileView.ToolWindows
                     return;
                 }
 
-                AddAdditionalRoot(dialog.SelectedPath);
+                AddAdditionalRoot(dialog.SelectedPath!);
             }
         }
 
@@ -194,8 +211,15 @@ namespace FileView.ToolWindows
             UpdateEmptyState();
         }
 
-        internal void ApplySearchFilter(string? query, bool matchCase)
+        /// <summary>
+        /// Runs the search off the UI thread and then reveals only the branches that contain a
+        /// match. The tree is never walked from the UI thread, so instant search stays responsive
+        /// on large repositories.
+        /// </summary>
+        internal async Task ApplySearchFilterAsync(string? query, bool matchCase, CancellationToken cancellationToken)
         {
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
+
             if (_roots.Count == 0)
             {
                 return;
@@ -203,30 +227,127 @@ namespace FileView.ToolWindows
 
             if (string.IsNullOrWhiteSpace(query))
             {
-                foreach (FileSystemItem root in _roots)
-                {
-                    ClearSearchFilter(root);
-                }
-
+                ClearSearch();
                 return;
             }
 
-            StringComparison comparison = matchCase
-                ? StringComparison.Ordinal
-                : StringComparison.OrdinalIgnoreCase;
-
             string trimmed = query!.Trim();
+            string[] rootPaths = _roots.Select(r => r.FullPath).ToArray();
+
+            _preSearchExpanded ??= CaptureExpandedPaths();
+
+            IReadOnlyList<string> matches = await Task.Run(
+                () => FileSearch.Find(rootPaths, trimmed, matchCase, FileSearch.DefaultMaxResults, cancellationToken),
+                cancellationToken);
+
+            FileSearch.BuildVisibility(matches, rootPaths, out HashSet<string> visiblePaths, out HashSet<string> expandPaths);
+
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+
             foreach (FileSystemItem root in _roots)
             {
-                FilterNode(root, trimmed, comparison, isRoot: true);
+                ApplyFilter(root, visiblePaths, expandPaths, isRoot: true);
             }
         }
 
         internal void ClearSearch()
         {
+            ThreadHelper.ThrowIfNotOnUIThread();
+
+            HashSet<string>? expanded = _preSearchExpanded;
+            _preSearchExpanded = null;
+
             foreach (FileSystemItem root in _roots)
             {
-                ClearSearchFilter(root);
+                RestoreNode(root, expanded);
+            }
+        }
+
+        private HashSet<string> CaptureExpandedPaths()
+        {
+            var expanded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (FileSystemItem root in _roots)
+            {
+                if (root.IsExpanded)
+                {
+                    expanded.Add(root.FullPath);
+                }
+
+                foreach (FileSystemItem item in root.EnumerateLoadedDescendants())
+                {
+                    if (item.IsExpanded)
+                    {
+                        expanded.Add(item.FullPath);
+                    }
+                }
+            }
+
+            return expanded;
+        }
+
+        /// <summary>
+        /// Makes everything visible again and restores the expansion state captured before the
+        /// first search, so clearing a search does not leave the tree fully expanded.
+        /// </summary>
+        private static void RestoreNode(FileSystemItem node, HashSet<string>? expandedBeforeSearch)
+        {
+            node.IsVisible = true;
+
+            if (!node.ChildrenLoaded)
+            {
+                return;
+            }
+
+            if (expandedBeforeSearch != null && !node.IsRoot && node.IsDirectory)
+            {
+                node.IsExpanded = expandedBeforeSearch.Contains(node.FullPath);
+            }
+
+            foreach (FileSystemItem child in new List<FileSystemItem>(node.Children))
+            {
+                RestoreNode(child, expandedBeforeSearch);
+            }
+        }
+
+        private static void ApplyFilter(
+            FileSystemItem node,
+            HashSet<string> visiblePaths,
+            HashSet<string> expandPaths,
+            bool isRoot)
+        {
+            bool onMatchPath = isRoot || visiblePaths.Contains(node.FullPath);
+            node.IsVisible = onMatchPath;
+
+            if (!node.IsDirectory)
+            {
+                return;
+            }
+
+            // Only directories that lead to a match are materialized. A directory that merely
+            // matches by name keeps its children collapsed and unloaded.
+            bool leadsToMatch = isRoot || expandPaths.Contains(node.FullPath);
+            if (!leadsToMatch)
+            {
+                if (node.ChildrenLoaded)
+                {
+                    node.IsExpanded = false;
+                }
+
+                return;
+            }
+
+            node.EnsureChildrenLoaded();
+
+            foreach (FileSystemItem child in new List<FileSystemItem>(node.Children))
+            {
+                ApplyFilter(child, visiblePaths, expandPaths, isRoot: false);
+            }
+
+            if (!isRoot)
+            {
+                node.IsExpanded = true;
             }
         }
 
@@ -279,55 +400,20 @@ namespace FileView.ToolWindows
 
         private static FileSystemItem CreateRootItem(string path, bool isAdditionalRoot)
         {
-            var item = new FileSystemItem(path, isDirectory: true, parent: null, isAdditionalRoot: isAdditionalRoot);
+            ThreadHelper.ThrowIfNotOnUIThread();
+
+            var item = new FileSystemItem(
+                path,
+                isDirectory: true,
+                parent: null,
+                isAdditionalRoot: isAdditionalRoot,
+                iconResolver: IconProvider.Instance);
+
             item.Icon = isAdditionalRoot
                 ? KnownMonikers.FolderOpened
-                : IconProvider.GetMoniker(item);
+                : IconProvider.Instance.GetIcon(path, item.Name, isDirectory: true);
+
             return item;
-        }
-
-        private static bool FilterNode(FileSystemItem node, string query, StringComparison comparison, bool isRoot)
-        {
-            bool selfMatch = node.Name.IndexOf(query, comparison) >= 0
-                || (!isRoot && node.FullPath.IndexOf(query, comparison) >= 0);
-
-            bool childMatch = false;
-            if (node.IsDirectory)
-            {
-                node.EnsureChildrenLoaded();
-
-                foreach (FileSystemItem child in new List<FileSystemItem>(node.Children))
-                {
-                    if (FilterNode(child, query, comparison, isRoot: false))
-                    {
-                        childMatch = true;
-                    }
-                }
-            }
-
-            bool visible = selfMatch || childMatch || isRoot;
-            node.IsVisible = visible;
-
-            if (childMatch)
-            {
-                node.IsExpanded = true;
-            }
-
-            return selfMatch || childMatch;
-        }
-
-        private static void ClearSearchFilter(FileSystemItem node)
-        {
-            node.IsVisible = true;
-            if (!node.ChildrenLoaded)
-            {
-                return;
-            }
-
-            foreach (FileSystemItem child in node.Children)
-            {
-                ClearSearchFilter(child);
-            }
         }
 
         private void UpdateEmptyState()
@@ -343,6 +429,17 @@ namespace FileView.ToolWindows
             _watcher = null;
         }
 
+        /// <summary>
+        /// Runs an async operation started from a UI event handler. Exceptions are reported by
+        /// <c>FireAndForget</c>, so the returned task is intentionally not awaited.
+        /// </summary>
+#pragma warning disable VSSDK007
+        private static void RunFireAndForget(Func<Task> operation)
+        {
+            ThreadHelper.JoinableTaskFactory.RunAsync(operation).FireAndForget();
+        }
+#pragma warning restore VSSDK007
+
         private void OnMouseDoubleClick(object sender, MouseButtonEventArgs e)
         {
             if (GetItemAt(e.OriginalSource as DependencyObject) is not FileSystemItem item)
@@ -350,14 +447,13 @@ namespace FileView.ToolWindows
                 return;
             }
 
-            ThreadHelper.JoinableTaskFactory.RunAsync(async () =>
-            {
-                await FileOperations.OpenAsync(item);
-            });
+            RunFireAndForget(() => FileOperations.OpenAsync(item));
         }
 
         private void OnKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
         {
+            ThreadHelper.ThrowIfNotOnUIThread();
+
             if (e.Key == Key.Delete && SelectedNode is FileSystemItem item)
             {
                 if (item.IsAdditionalRoot)
@@ -366,10 +462,7 @@ namespace FileView.ToolWindows
                 }
                 else if (item.Parent is not null)
                 {
-                    ThreadHelper.JoinableTaskFactory.RunAsync(async () =>
-                    {
-                        await FileOperations.DeleteAsync(item);
-                    });
+                    RunFireAndForget(() => FileOperations.DeleteAsync(item));
                 }
 
                 e.Handled = true;
@@ -381,10 +474,7 @@ namespace FileView.ToolWindows
             }
             else if (e.Key == Key.Enter && SelectedNode is FileSystemItem selected)
             {
-                ThreadHelper.JoinableTaskFactory.RunAsync(async () =>
-                {
-                    await FileOperations.OpenAsync(selected);
-                });
+                RunFireAndForget(() => FileOperations.OpenAsync(selected));
                 e.Handled = true;
             }
         }
@@ -407,6 +497,8 @@ namespace FileView.ToolWindows
 
         private void OnPreviewMouseRightButtonUp(object sender, MouseButtonEventArgs e)
         {
+            ThreadHelper.ThrowIfNotOnUIThread();
+
             if (_rightClickedNode is null || _rightClickedNode.ContextMenuId == 0)
             {
                 return;
@@ -432,20 +524,35 @@ namespace FileView.ToolWindows
             Point screenPoint = source.PointToScreen(e.GetPosition(source));
             Guid cmdSetGuid = PackageGuids.FileView;
 
+            // POINTS is 16-bit; large or negative multi-monitor coordinates must be clamped
+            // rather than silently wrapped.
             var points = new POINTS[]
             {
                 new POINTS
                 {
-                    x = (short)screenPoint.X,
-                    y = (short)screenPoint.Y
+                    x = ToShort(screenPoint.X),
+                    y = ToShort(screenPoint.Y)
                 }
             };
 
             shell.ShowContextMenu(0, ref cmdSetGuid, menuId, points, pCmdTrgtActive: null);
         }
 
+        private static short ToShort(double value)
+        {
+            if (double.IsNaN(value))
+            {
+                return 0;
+            }
+
+            return (short)Math.Max(short.MinValue, Math.Min(short.MaxValue, Math.Round(value)));
+        }
+
         private void OnPreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
+            // A left click supersedes the previous right click, otherwise commands could act on
+            // a node the user is no longer pointing at.
+            _rightClickedNode = null;
             _dragStartPoint = e.GetPosition(null);
             _isDragging = false;
         }
@@ -545,7 +652,7 @@ namespace FileView.ToolWindows
                         continue;
                     }
 
-                    if (IsDescendantOrSelf(path, target.FullPath))
+                    if (PathHelper.IsDescendantOrSelf(path, target.FullPath))
                     {
                         continue;
                     }
@@ -569,6 +676,7 @@ namespace FileView.ToolWindows
                 }
                 catch (Exception ex)
                 {
+                    ex.LogError();
                     VS.MessageBox.ShowError("File View", ex.Message);
                 }
             }
@@ -603,8 +711,9 @@ namespace FileView.ToolWindows
                     return true;
                 }
             }
-            catch
+            catch (Exception ex)
             {
+                ex.LogError();
             }
 
             return false;
@@ -650,8 +759,9 @@ namespace FileView.ToolWindows
                     results.Add(single);
                 }
             }
-            catch
+            catch (Exception ex)
             {
+                ex.LogError();
             }
         }
 
@@ -693,8 +803,9 @@ namespace FileView.ToolWindows
                     {
                         path = Path.GetFullPath(path);
                     }
-                    catch
+                    catch (Exception ex)
                     {
+                        ex.LogError();
                     }
 
                     if (File.Exists(path) || Directory.Exists(path))
@@ -703,8 +814,9 @@ namespace FileView.ToolWindows
                     }
                 }
             }
-            catch
+            catch (Exception ex)
             {
+                ex.LogError();
             }
         }
 
@@ -770,19 +882,10 @@ namespace FileView.ToolWindows
                     }
                 }
             }
-            catch
+            catch (Exception ex)
             {
+                ex.LogError();
             }
-        }
-
-        private static bool IsDescendantOrSelf(string sourcePath, string targetDir)
-        {
-            string normalizedSource = sourcePath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-                + Path.DirectorySeparatorChar;
-            string normalizedTarget = targetDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-                + Path.DirectorySeparatorChar;
-
-            return normalizedTarget.StartsWith(normalizedSource, StringComparison.OrdinalIgnoreCase);
         }
 
         private FileSystemItem? GetDropTargetFolder(DependencyObject? source)

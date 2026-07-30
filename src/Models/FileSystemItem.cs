@@ -1,8 +1,7 @@
-﻿using System.Collections.Generic;
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.ComponentModel;
-using System.IO;
 using System.Runtime.CompilerServices;
+using FileView.Services;
 using Microsoft.VisualStudio.Imaging.Interop;
 
 namespace FileView.Models
@@ -12,6 +11,7 @@ namespace FileView.Models
         private static readonly FileSystemItem DummyChild = new FileSystemItem();
 
         private readonly ObservableCollection<FileSystemItem> _children = new ObservableCollection<FileSystemItem>();
+        private readonly IIconResolver? _iconResolver;
         private bool _isExpanded;
         private bool _isSelected;
         private bool _isVisible = true;
@@ -21,23 +21,23 @@ namespace FileView.Models
 
         private FileSystemItem()
         {
+            FullPath = string.Empty;
             _childrenLoaded = true;
         }
 
-        public FileSystemItem(string fullPath, bool isDirectory, FileSystemItem? parent = null, bool isAdditionalRoot = false)
+        public FileSystemItem(
+            string fullPath,
+            bool isDirectory,
+            FileSystemItem? parent = null,
+            bool isAdditionalRoot = false,
+            IIconResolver? iconResolver = null)
         {
             FullPath = fullPath;
             IsDirectory = isDirectory;
             Parent = parent;
             IsAdditionalRoot = isAdditionalRoot;
-            _name = isDirectory
-                ? new DirectoryInfo(fullPath).Name
-                : Path.GetFileName(fullPath);
-
-            if (string.IsNullOrEmpty(_name))
-            {
-                _name = fullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            }
+            _iconResolver = iconResolver;
+            _name = PathHelper.GetLeafName(fullPath);
 
             if (isDirectory)
             {
@@ -124,64 +124,89 @@ namespace FileView.Models
             _childrenLoaded = true;
             _children.Clear();
 
-            try
+            foreach (DirectoryEntry entry in DirectoryScanner.Scan(FullPath))
             {
-                var directory = new DirectoryInfo(FullPath);
-                if (!directory.Exists)
-                {
-                    return;
-                }
-
-                var dirs = new List<DirectoryInfo>();
-                foreach (DirectoryInfo d in directory.EnumerateDirectories())
-                {
-                    if ((d.Attributes & FileAttributes.ReparsePoint) == 0)
-                    {
-                        dirs.Add(d);
-                    }
-                }
-
-                dirs.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
-
-                foreach (DirectoryInfo childDir in dirs)
-                {
-                    var item = new FileSystemItem(childDir.FullName, isDirectory: true, parent: this);
-                    item.Icon = Services.IconProvider.GetMoniker(item);
-                    _children.Add(item);
-                }
-
-                var files = new List<FileInfo>(directory.EnumerateFiles());
-                files.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
-
-                foreach (FileInfo childFile in files)
-                {
-                    var item = new FileSystemItem(childFile.FullName, isDirectory: false, parent: this);
-                    item.Icon = Services.IconProvider.GetMoniker(item);
-                    _children.Add(item);
-                }
-            }
-            catch (Exception)
-            {
+                _children.Add(CreateChild(entry));
             }
         }
 
+        /// <summary>
+        /// Re-reads this directory and reconciles the existing child items in place. Items that
+        /// still exist keep their identity, so expansion state and selection survive a refresh
+        /// triggered by an unrelated file change.
+        /// </summary>
         public void RefreshChildren()
         {
-            if (!IsDirectory)
+            if (!IsDirectory || !_childrenLoaded)
+            {
+                // Nothing has been materialized yet; the placeholder already forces a fresh
+                // read the next time this node is expanded.
+                return;
+            }
+
+            IReadOnlyList<DirectoryEntry> entries = DirectoryScanner.Scan(FullPath);
+
+            var desired = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            foreach (DirectoryEntry entry in entries)
+            {
+                desired[entry.FullPath] = entry.IsDirectory;
+            }
+
+            var existing = new Dictionary<string, FileSystemItem>(StringComparer.OrdinalIgnoreCase);
+
+            for (int i = _children.Count - 1; i >= 0; i--)
+            {
+                FileSystemItem child = _children[i];
+
+                if (ReferenceEquals(child, DummyChild)
+                    || !desired.TryGetValue(child.FullPath, out bool isDirectory)
+                    || isDirectory != child.IsDirectory)
+                {
+                    _children.RemoveAt(i);
+                    continue;
+                }
+
+                existing[child.FullPath] = child;
+            }
+
+            for (int i = 0; i < entries.Count; i++)
+            {
+                DirectoryEntry entry = entries[i];
+
+                if (existing.TryGetValue(entry.FullPath, out FileSystemItem? kept))
+                {
+                    if (!ReferenceEquals(_children[i], kept))
+                    {
+                        _children.Remove(kept);
+                        _children.Insert(i, kept);
+                    }
+
+                    continue;
+                }
+
+                _children.Insert(i, CreateChild(entry));
+            }
+        }
+
+        /// <summary>
+        /// Refreshes this directory and every directory below it that has already been loaded.
+        /// Used when file system notifications are lost and the tree may be stale.
+        /// </summary>
+        public void RefreshLoadedTree()
+        {
+            if (!IsDirectory || !_childrenLoaded)
             {
                 return;
             }
 
-            bool wasExpanded = _isExpanded;
-            _childrenLoaded = false;
-            _children.Clear();
-            _children.Add(DummyChild);
+            RefreshChildren();
 
-            if (wasExpanded)
+            foreach (FileSystemItem child in new List<FileSystemItem>(_children))
             {
-                EnsureChildrenLoaded();
-                _isExpanded = true;
-                OnPropertyChanged(nameof(IsExpanded));
+                if (child.IsDirectory)
+                {
+                    child.RefreshLoadedTree();
+                }
             }
         }
 
@@ -208,6 +233,44 @@ namespace FileView.Models
             }
         }
 
+        /// <summary>
+        /// Finds an already-loaded descendant directory by path, without materializing
+        /// anything the user has not expanded.
+        /// </summary>
+        public FileSystemItem? FindLoadedDirectory(string path)
+        {
+            if (string.IsNullOrEmpty(path))
+            {
+                return null;
+            }
+
+            if (string.Equals(FullPath, path, StringComparison.OrdinalIgnoreCase))
+            {
+                return this;
+            }
+
+            if (!_childrenLoaded || !PathHelper.IsDescendantOrSelf(FullPath, path))
+            {
+                return null;
+            }
+
+            foreach (FileSystemItem child in _children)
+            {
+                if (!child.IsDirectory)
+                {
+                    continue;
+                }
+
+                FileSystemItem? found = child.FindLoadedDirectory(path);
+                if (found != null)
+                {
+                    return found;
+                }
+            }
+
+            return null;
+        }
+
         public void ExpandAncestors()
         {
             FileSystemItem? current = Parent;
@@ -216,6 +279,23 @@ namespace FileView.Models
                 current.IsExpanded = true;
                 current = current.Parent;
             }
+        }
+
+        private FileSystemItem CreateChild(DirectoryEntry entry)
+        {
+            var item = new FileSystemItem(
+                entry.FullPath,
+                entry.IsDirectory,
+                parent: this,
+                isAdditionalRoot: false,
+                iconResolver: _iconResolver);
+
+            if (_iconResolver != null)
+            {
+                item.Icon = _iconResolver.GetIcon(entry.FullPath, entry.Name, entry.IsDirectory);
+            }
+
+            return item;
         }
 
         private bool SetProperty<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)

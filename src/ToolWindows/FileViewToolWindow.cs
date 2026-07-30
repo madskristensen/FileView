@@ -20,7 +20,7 @@ namespace FileView.ToolWindows
 
         public override Type PaneType => typeof(Pane);
 
-                public override async Task<FrameworkElement> CreateAsync(int toolWindowId, CancellationToken cancellationToken)
+        public override async Task<FrameworkElement> CreateAsync(int toolWindowId, CancellationToken cancellationToken)
         {
             // Detect currently open solution here — no autoload / solution-open event required.
             string? root = await RootPathResolver.ResolveAsync();
@@ -38,6 +38,7 @@ namespace FileView.ToolWindows
         {
             private WindowSearchBooleanOption? _matchCaseOption;
             private IVsEnumWindowSearchOptions? _optionsEnum;
+            private CancellationTokenSource? _searchCts;
 
             public Pane()
             {
@@ -81,9 +82,46 @@ namespace FileView.ToolWindows
             public override void ClearSearch()
             {
                 ThreadHelper.ThrowIfNotOnUIThread();
+
+                CancelSearch();
+
                 if (Content is FileViewControl control)
                 {
                     control.ClearSearch();
+                }
+            }
+
+            /// <summary>
+            /// Cancels the previous search and returns a token for the new one. Typing quickly
+            /// must abandon in-flight work rather than queue it up.
+            /// </summary>
+            internal CancellationToken BeginSearch()
+            {
+                CancelSearch();
+
+                var cts = new CancellationTokenSource();
+                _searchCts = cts;
+                return cts.Token;
+            }
+
+            internal void CancelSearch()
+            {
+                CancellationTokenSource? previous = _searchCts;
+                _searchCts = null;
+
+                if (previous is null)
+                {
+                    return;
+                }
+
+                try
+                {
+                    previous.Cancel();
+                    previous.Dispose();
+                }
+                catch (Exception ex)
+                {
+                    ex.LogError();
                 }
             }
 
@@ -107,9 +145,14 @@ namespace FileView.ToolWindows
 
             protected override void Dispose(bool disposing)
             {
-                if (disposing && Content is FileViewControl control)
+                if (disposing)
                 {
-                    control.Detach();
+                    CancelSearch();
+
+                    if (Content is FileViewControl control)
+                    {
+                        control.Detach();
+                    }
                 }
 
                 base.Dispose(disposing);
@@ -132,25 +175,36 @@ namespace FileView.ToolWindows
                 protected override void OnStartSearch()
                 {
                     ErrorCode = VSConstants.S_OK;
-                    string query = SearchQuery.SearchString ?? string.Empty;
+                    CancellationToken token = _pane.BeginSearch();
 
                     try
                     {
                         bool matchCase = _pane.MatchCaseOption.Value;
+                        string query = string.Empty;
 
+                        // The file system walk happens inside ApplySearchFilterAsync on a
+                        // background thread; only the tree update runs on the UI thread.
                         ThreadHelper.JoinableTaskFactory.Run(async () =>
                         {
-                            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+                            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(token);
+
+                            query = SearchQuery.SearchString ?? string.Empty;
+
                             if (_pane.Content is FileViewControl control)
                             {
-                                control.ApplySearchFilter(query, matchCase);
+                                await control.ApplySearchFilterAsync(query, matchCase, token);
                             }
                         });
 
                         SearchResults = string.IsNullOrWhiteSpace(query) ? 0u : 1u;
                     }
-                    catch
+                    catch (OperationCanceledException)
                     {
+                        SearchResults = 0;
+                    }
+                    catch (Exception ex)
+                    {
+                        ex.LogError();
                         ErrorCode = VSConstants.E_FAIL;
                         SearchResults = 0;
                     }
@@ -160,6 +214,7 @@ namespace FileView.ToolWindows
 
                 protected override void OnStopSearch()
                 {
+                    _pane.CancelSearch();
                     SearchResults = 0;
                 }
             }
