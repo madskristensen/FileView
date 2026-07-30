@@ -21,7 +21,7 @@ namespace FileView.Services
 
         private static readonly char[] Separators = { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar };
 
-        private IReadOnlyList<Repository> _repositories = Array.Empty<Repository>();
+        private volatile IReadOnlyList<Repository> _repositories = Array.Empty<Repository>();
 
         public static GitStatusService Instance { get; } = new GitStatusService();
 
@@ -80,7 +80,33 @@ namespace FileView.Services
 
             cancellationToken.ThrowIfCancellationRequested();
 
+            // Watcher ticks are frequent and most of them leave the status untouched, so the
+            // tree is only repainted when the output really moved.
+            if (IsSameAs(_repositories, repositories))
+            {
+                return false;
+            }
+
             _repositories = repositories;
+            return true;
+        }
+
+        private static bool IsSameAs(IReadOnlyList<Repository> current, IReadOnlyList<Repository> candidate)
+        {
+            if (current.Count != candidate.Count)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < current.Count; i++)
+            {
+                if (!string.Equals(current[i].Root, candidate[i].Root, StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(current[i].Signature, candidate[i].Signature, StringComparison.Ordinal))
+                {
+                    return false;
+                }
+            }
+
             return true;
         }
 
@@ -113,7 +139,7 @@ namespace FileView.Services
                 GitStatusMap map = GitStatusParser.Parse(output);
                 if (!map.IsEmpty)
                 {
-                    repositories.Add(new Repository(gitRoot, map));
+                    repositories.Add(new Repository(gitRoot, map, output));
                 }
             }
 
@@ -126,9 +152,12 @@ namespace FileView.Services
             {
                 FileName = "git",
 
-                // --ignored=traditional collapses an ignored folder into one entry, which keeps
-                // the run cheap on repositories with large bin, obj, or node_modules trees.
-                Arguments = "status --porcelain -z --untracked-files=all --ignored=traditional",
+                // --ignored=traditional only collapses a whole folder into a single entry while
+                // --untracked-files stays below "all". Asking for "all" as well makes git list
+                // every ignored and untracked file individually, which on a repository with a
+                // large node_modules or obj tree is orders of magnitude more output for exactly
+                // the same colouring. GitStatusMap resolves the collapsed folders by prefix.
+                Arguments = "status --porcelain -z --untracked-files=normal --ignored=traditional",
                 WorkingDirectory = workingDirectory,
                 UseShellExecute = false,
                 CreateNoWindow = true,
@@ -146,6 +175,23 @@ namespace FileView.Services
                         return null;
                     }
 
+                    // Stderr has to be drained on its own. Reading only stdout lets a chatty git
+                    // fill the error pipe buffer and block, while we block waiting for output
+                    // that will never come.
+                    var error = new StringBuilder();
+                    process.ErrorDataReceived += (sender, e) =>
+                    {
+                        if (e.Data != null)
+                        {
+                            lock (error)
+                            {
+                                error.AppendLine(e.Data);
+                            }
+                        }
+                    };
+
+                    process.BeginErrorReadLine();
+
                     string output = process.StandardOutput.ReadToEnd();
 
                     if (!process.WaitForExit((int)ProcessTimeout.TotalMilliseconds))
@@ -162,7 +208,24 @@ namespace FileView.Services
                         return null;
                     }
 
-                    return process.ExitCode == 0 ? output : null;
+                    // The parameterless overload flushes the pending stderr callbacks.
+                    process.WaitForExit();
+
+                    if (process.ExitCode == 0)
+                    {
+                        return output;
+                    }
+
+                    string message;
+                    lock (error)
+                    {
+                        message = error.ToString().Trim();
+                    }
+
+                    new InvalidOperationException(
+                        $"git status exited with {process.ExitCode} in '{workingDirectory}'. {message}").LogError();
+
+                    return null;
                 }
             }
             catch (Exception ex)
@@ -175,15 +238,19 @@ namespace FileView.Services
 
         private sealed class Repository
         {
-            public Repository(string root, GitStatusMap map)
+            public Repository(string root, GitStatusMap map, string signature)
             {
                 Root = PathHelper.TrimTrailingSeparator(root);
                 Map = map;
+                Signature = signature;
             }
 
             public string Root { get; }
 
             public GitStatusMap Map { get; }
+
+            /// <summary>The raw git output, used to detect that nothing actually changed.</summary>
+            public string Signature { get; }
         }
     }
 }

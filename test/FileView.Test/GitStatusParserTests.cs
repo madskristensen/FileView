@@ -82,6 +82,40 @@ namespace FileView.Test
         }
 
         [TestMethod]
+        public void GetStatus_ResolvesFilesUnderACollapsedUntrackedDirectory()
+        {
+            GitStatusMap map = GitStatusParser.Parse("?? src/newfolder/\0");
+
+            Assert.AreEqual(GitStatus.Untracked, map.GetStatus("src/newfolder"));
+            Assert.AreEqual(GitStatus.Untracked, map.GetStatus("src/newfolder/deep/file.cs"));
+        }
+
+        [TestMethod]
+        public void Parse_CollapsedUntrackedDirectory_StillRollsUpToAncestors()
+        {
+            GitStatusMap map = GitStatusParser.Parse("?? src/newfolder/\0");
+
+            Assert.AreEqual(GitStatus.Untracked, map.GetStatus("src"));
+        }
+
+        [TestMethod]
+        public void GetStatus_NestedCollapsedDirectories_DeepestOneWins()
+        {
+            GitStatusMap map = GitStatusParser.Parse("?? src/newfolder/\0!! src/newfolder/obj/\0");
+
+            Assert.AreEqual(GitStatus.Untracked, map.GetStatus("src/newfolder/a.cs"));
+            Assert.AreEqual(GitStatus.Ignored, map.GetStatus("src/newfolder/obj/a.dll"));
+        }
+
+        [TestMethod]
+        public void GetStatus_SiblingSharingAPrefix_IsNotTreatedAsChild()
+        {
+            GitStatusMap map = GitStatusParser.Parse("!! bin/\0");
+
+            Assert.AreEqual(GitStatus.None, map.GetStatus("binaries/a.txt"));
+        }
+
+        [TestMethod]
         public void GetStatus_AcceptsBackslashesAndTrailingSeparators()
         {
             GitStatusMap map = GitStatusParser.Parse(" M src/a.cs\0");

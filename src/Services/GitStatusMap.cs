@@ -10,22 +10,23 @@ namespace FileView.Services
     {
         public static readonly GitStatusMap Empty = new GitStatusMap(
             new Dictionary<string, GitStatus>(StringComparer.OrdinalIgnoreCase),
-            new List<string>());
+            new List<DirectoryPrefix>());
 
         private readonly Dictionary<string, GitStatus> _statuses;
-        private readonly IReadOnlyList<string> _ignoredDirectories;
+        private readonly IReadOnlyList<DirectoryPrefix> _directoryPrefixes;
 
-        internal GitStatusMap(Dictionary<string, GitStatus> statuses, IReadOnlyList<string> ignoredDirectories)
+        internal GitStatusMap(Dictionary<string, GitStatus> statuses, IReadOnlyList<DirectoryPrefix> directoryPrefixes)
         {
             _statuses = statuses;
-            _ignoredDirectories = ignoredDirectories;
+            _directoryPrefixes = directoryPrefixes;
         }
 
-        public bool IsEmpty => _statuses.Count == 0 && _ignoredDirectories.Count == 0;
+        public bool IsEmpty => _statuses.Count == 0 && _directoryPrefixes.Count == 0;
 
         /// <summary>
-        /// Returns the state of a path relative to the repository root. Git collapses an ignored
-        /// folder into a single entry, so anything below one is resolved by prefix.
+        /// Returns the state of a path relative to the repository root. Git collapses a wholly
+        /// untracked or ignored folder into a single entry, so anything below one is resolved by
+        /// prefix instead of by an entry of its own.
         /// </summary>
         public GitStatus GetStatus(string relativePath)
         {
@@ -41,15 +42,38 @@ namespace FileView.Services
                 return status;
             }
 
-            foreach (string ignored in _ignoredDirectories)
+            // Collapsed folders can nest, so the deepest one describes the path best.
+            GitStatus inherited = GitStatus.None;
+            int bestLength = 0;
+
+            foreach (DirectoryPrefix prefix in _directoryPrefixes)
             {
-                if (normalized.StartsWith(ignored, StringComparison.OrdinalIgnoreCase))
+                if (prefix.Path.Length > bestLength
+                    && normalized.StartsWith(prefix.Path, StringComparison.OrdinalIgnoreCase))
                 {
-                    return GitStatus.Ignored;
+                    inherited = prefix.Status;
+                    bestLength = prefix.Path.Length;
                 }
             }
 
-            return GitStatus.None;
+            return inherited;
+        }
+
+        /// <summary>
+        /// A folder that git reported as a single entry, standing in for everything inside it.
+        /// </summary>
+        internal readonly struct DirectoryPrefix
+        {
+            public DirectoryPrefix(string path, GitStatus status)
+            {
+                Path = path;
+                Status = status;
+            }
+
+            /// <summary>The relative folder path, always with a trailing slash.</summary>
+            public string Path { get; }
+
+            public GitStatus Status { get; }
         }
     }
 
@@ -67,7 +91,7 @@ namespace FileView.Services
             }
 
             var statuses = new Dictionary<string, GitStatus>(StringComparer.OrdinalIgnoreCase);
-            var ignoredDirectories = new List<string>();
+            var directoryPrefixes = new List<GitStatusMap.DirectoryPrefix>();
 
             string[] records = output!.Split('\0');
 
@@ -108,13 +132,16 @@ namespace FileView.Services
                 bool isDirectory = path.EndsWith("/", StringComparison.Ordinal)
                                    || path.EndsWith("\\", StringComparison.Ordinal);
 
+                // A wholly untracked or ignored folder arrives as one entry that stands in for
+                // every file beneath it.
+                if (isDirectory && (status == GitStatus.Untracked || status == GitStatus.Ignored))
+                {
+                    directoryPrefixes.Add(new GitStatusMap.DirectoryPrefix(normalized + "/", status));
+                }
+
+                // Ignored content is noise, so it never promotes an ancestor.
                 if (status == GitStatus.Ignored)
                 {
-                    if (isDirectory)
-                    {
-                        ignoredDirectories.Add(normalized + "/");
-                    }
-
                     Promote(statuses, normalized, GitStatus.Ignored);
                     continue;
                 }
@@ -129,7 +156,7 @@ namespace FileView.Services
                 }
             }
 
-            return new GitStatusMap(statuses, ignoredDirectories);
+            return new GitStatusMap(statuses, directoryPrefixes);
         }
 
         /// <summary>
