@@ -59,6 +59,23 @@ Type in the search box and the tree filters as you go, matching folders
 expand automatically. It's the quickest way to answer "where does that
 file live again?" for the files Solution Explorer never showed you.
 
+Plain text matches anywhere in a file or folder name. Add a wildcard and the
+query becomes a glob instead:
+
+| Query | Matches |
+| --- | --- |
+| `widget` | any name containing "widget" |
+| `*.csproj` | every project file |
+| `a?.cs` | `a1.cs` but not `a12.cs` |
+| `src/*.cs` | C# files directly inside a `src` folder |
+| `src/**/*.cs` | C# files anywhere below `src` |
+| `deep/widget` | paths containing "deep/widget" |
+
+`*` matches any characters, `?` matches exactly one, and `**` crosses folder
+boundaries. Queries with a `/` or `\` are matched against the path relative to
+the root, and a glob has to match the whole name. **Match case** in the search
+options applies to wildcards too.
+
 Search runs in the background and skips the folders you never want to dig
 through anyway - `node_modules`, `bin`, `obj`, `packages`, and the `.git`
 directory - so it stays instant even on a large repository. Clearing the

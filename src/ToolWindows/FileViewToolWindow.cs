@@ -140,7 +140,7 @@ namespace FileView.ToolWindows
                 Utilities.SetValue(
                     pSearchSettings,
                     SearchSettingsDataSource.SearchWatermarkProperty.Name,
-                    "Search File View");
+                    "Search File View (* and ? supported)");
             }
 
             protected override void Dispose(bool disposing)

@@ -41,19 +41,15 @@ namespace FileView.Services
                 return results;
             }
 
-            StringComparison comparison = matchCase
-                ? StringComparison.Ordinal
-                : StringComparison.OrdinalIgnoreCase;
-
-            string trimmed = query.Trim();
+            SearchPattern pattern = SearchPattern.Create(query, matchCase);
             var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var queue = new Queue<string>();
+            var queue = new Queue<KeyValuePair<string, string>>();
 
             foreach (string root in roots)
             {
                 if (!string.IsNullOrEmpty(root) && visited.Add(root))
                 {
-                    queue.Enqueue(root);
+                    queue.Enqueue(new KeyValuePair<string, string>(root, string.Empty));
                 }
             }
 
@@ -61,16 +57,20 @@ namespace FileView.Services
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                string current = queue.Dequeue();
+                KeyValuePair<string, string> current = queue.Dequeue();
 
-                foreach (DirectoryEntry entry in Scan(current))
+                foreach (DirectoryEntry entry in Scan(current.Key))
                 {
                     if (results.Count >= maxResults)
                     {
                         break;
                     }
 
-                    if (entry.Name.IndexOf(trimmed, comparison) >= 0)
+                    string relativePath = current.Value.Length == 0
+                        ? entry.Name
+                        : current.Value + "/" + entry.Name;
+
+                    if (pattern.IsMatch(entry.Name, relativePath))
                     {
                         results.Add(entry.FullPath);
                     }
@@ -79,7 +79,7 @@ namespace FileView.Services
                         && !ExcludedDirectories.Contains(entry.Name)
                         && visited.Add(entry.FullPath))
                     {
-                        queue.Enqueue(entry.FullPath);
+                        queue.Enqueue(new KeyValuePair<string, string>(entry.FullPath, relativePath));
                     }
                 }
             }

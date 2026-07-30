@@ -142,6 +142,96 @@ namespace FileView.Test
         }
 
         [TestMethod]
+        public void Find_Wildcard_MatchesExtension()
+        {
+            string expected = CreateFile("src", "Widget.cs");
+            CreateFile("src", "Widget.txt");
+
+            IReadOnlyList<string> matches = FileSearch.Find(new[] { _tempRoot }, "*.cs", matchCase: false);
+
+            CollectionAssert.AreEqual(new[] { expected }, matches.ToList());
+        }
+
+        [TestMethod]
+        public void Find_Wildcard_IsAnchored()
+        {
+            CreateFile("Widget.cs");
+
+            Assert.AreEqual(1, FileSearch.Find(new[] { _tempRoot }, "Widget*", matchCase: false).Count, "Widget* must match Widget.cs.");
+            Assert.AreEqual(0, FileSearch.Find(new[] { _tempRoot }, "idget*", matchCase: false).Count, "A glob is anchored, so it must not match mid-name.");
+        }
+
+        [TestMethod]
+        public void Find_QuestionMark_MatchesSingleCharacter()
+        {
+            string expected = CreateFile("a1.cs");
+            CreateFile("a12.cs");
+
+            IReadOnlyList<string> matches = FileSearch.Find(new[] { _tempRoot }, "a?.cs", matchCase: false);
+
+            CollectionAssert.AreEqual(new[] { expected }, matches.ToList());
+        }
+
+        [TestMethod]
+        public void Find_Wildcard_HonorsMatchCase()
+        {
+            CreateFile("Widget.cs");
+
+            Assert.AreEqual(0, FileSearch.Find(new[] { _tempRoot }, "widget.*", matchCase: true).Count);
+            Assert.AreEqual(1, FileSearch.Find(new[] { _tempRoot }, "Widget.*", matchCase: true).Count);
+        }
+
+        [TestMethod]
+        public void Find_PathGlob_MatchesRelativePath()
+        {
+            string expected = CreateFile("src", "deep", "Widget.cs");
+            CreateFile("other", "Widget.cs");
+
+            IReadOnlyList<string> matches = FileSearch.Find(new[] { _tempRoot }, "src/**/*.cs", matchCase: false);
+
+            CollectionAssert.AreEqual(new[] { expected }, matches.ToList());
+        }
+
+        [TestMethod]
+        public void Find_PathGlob_DoubleStarMatchesZeroFolders()
+        {
+            string expected = CreateFile("src", "Widget.cs");
+
+            IReadOnlyList<string> matches = FileSearch.Find(new[] { _tempRoot }, "src/**/*.cs", matchCase: false);
+
+            CollectionAssert.AreEqual(new[] { expected }, matches.ToList());
+        }
+
+        [TestMethod]
+        public void Find_PathGlob_SingleStarStaysInsideOneSegment()
+        {
+            CreateFile("src", "deep", "Widget.cs");
+
+            Assert.AreEqual(0, FileSearch.Find(new[] { _tempRoot }, "src/*.cs", matchCase: false).Count);
+        }
+
+        [TestMethod]
+        public void Find_PathGlob_AcceptsBackslashes()
+        {
+            string expected = CreateFile("src", "Widget.cs");
+
+            IReadOnlyList<string> matches = FileSearch.Find(new[] { _tempRoot }, @"src\*.cs", matchCase: false);
+
+            CollectionAssert.AreEqual(new[] { expected }, matches.ToList());
+        }
+
+        [TestMethod]
+        public void Find_PathFragmentWithoutWildcards_MatchesRelativePath()
+        {
+            string expected = CreateFile("src", "deep", "Widget.cs");
+            CreateFile("Widget.cs");
+
+            IReadOnlyList<string> matches = FileSearch.Find(new[] { _tempRoot }, "deep/widget", matchCase: false);
+
+            CollectionAssert.AreEqual(new[] { expected }, matches.ToList());
+        }
+
+        [TestMethod]
         public void BuildVisibility_IncludesMatchAndItsAncestors()
         {
             string match = Path.Combine(_tempRoot, "src", "deep", "Widget.cs");
