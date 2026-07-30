@@ -73,7 +73,7 @@
 
     <Buttons>
       <Button guid="FileView" id="ShowFileViewCommand" priority="0x0100" type="Button">
-        <Parent guid="FileView" id="ShowWindowGroup" />
+        <Parent guid="VSMainMenu" id="View.ExplorerWindowsGroup" />
         <Icon guid="ImageCatalogGuid" id="FolderOpened" />
         <CommandFlag>IconIsMoniker</CommandFlag>
         <Strings>
