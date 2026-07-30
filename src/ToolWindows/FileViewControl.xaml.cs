@@ -169,6 +169,27 @@ namespace FileView.ToolWindows
             }
         }
 
+        internal bool HasItems => _roots.Count > 0;
+
+        /// <summary>
+        /// Collapses every loaded folder while keeping the root nodes expanded.
+        /// </summary>
+        internal void CollapseAll()
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+
+            foreach (FileSystemItem root in _roots)
+            {
+                foreach (FileSystemItem item in root.EnumerateLoadedDescendants())
+                {
+                    if (item.IsDirectory)
+                    {
+                        item.IsExpanded = false;
+                    }
+                }
+            }
+        }
+
         internal void AddFolder()
         {
             ThreadHelper.ThrowIfNotOnUIThread();

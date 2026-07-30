@@ -100,6 +100,15 @@
         </Strings>
       </Button>
 
+      <Button guid="FileView" id="CollapseAllCommand" priority="0x0300" type="Button">
+        <Parent guid="FileView" id="ToolbarGroup" />
+        <Icon guid="ImageCatalogGuid" id="CollapseAll" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <Strings>
+          <ButtonText>Collapse All</ButtonText>
+        </Strings>
+      </Button>
+
       <Button guid="FileView" id="OpenItemCommand" priority="0x0100" type="Button">
         <Parent guid="FileView" id="FileOpenGroup" />
         <Icon guid="ImageCatalogGuid" id="Document" />
@@ -234,6 +243,7 @@
       <IDSymbol name="RefreshCommand" value="0x0107" />
       <IDSymbol name="AddFolderCommand" value="0x0108" />
       <IDSymbol name="RemoveFolderCommand" value="0x0109" />
+      <IDSymbol name="CollapseAllCommand" value="0x010A" />
     </GuidSymbol>
   </Symbols>
 </CommandTable>

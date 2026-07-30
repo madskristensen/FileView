@@ -90,7 +90,8 @@ with the IDE.
 3. Choose **View > File View**.
 
 That's it. Click **Add Folder** in the toolbar whenever you want another
-root in the tree, and **Refresh** to reload from disk.
+root in the tree, **Refresh** to reload from disk, and **Collapse All** to
+collapse every expanded folder.
 
 ## Get involved
 

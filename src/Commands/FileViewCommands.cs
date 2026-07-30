@@ -160,6 +160,22 @@ namespace FileView
         }
     }
 
+    [Command(PackageIds.CollapseAllCommand)]
+    internal sealed class CollapseAllCommand : BaseCommand<CollapseAllCommand>
+    {
+        protected override void BeforeQueryStatus(EventArgs e)
+        {
+            Command.Enabled = FileViewCommandHelpers.Control is { HasItems: true };
+        }
+
+        protected override async Task ExecuteAsync(OleMenuCmdEventArgs e)
+        {
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+
+            FileViewCommandHelpers.Control?.CollapseAll();
+        }
+    }
+
     [Command(PackageIds.RemoveFolderCommand)]
     internal sealed class RemoveFolderCommand : BaseCommand<RemoveFolderCommand>
     {

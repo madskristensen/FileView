@@ -51,5 +51,6 @@ namespace FileView
         public const int RefreshCommand = 0x0107;
         public const int AddFolderCommand = 0x0108;
         public const int RemoveFolderCommand = 0x0109;
+        public const int CollapseAllCommand = 0x010A;
     }
 }
