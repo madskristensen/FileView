@@ -1,0 +1,239 @@
+<?xml version="1.0" encoding="utf-8"?>
+<CommandTable xmlns="http://schemas.microsoft.com/VisualStudio/2005-10-18/CommandTable" xmlns:xs="http://www.w3.org/2001/XMLSchema">
+
+  <Extern href="stdidcmd.h"/>
+  <Extern href="vsshlids.h"/>
+  <Include href="KnownImageIds.vsct"/>
+  <Include href="VSGlobals.vsct"/>
+
+  <Commands package="FileView">
+    <Menus>
+      <Menu guid="FileView" id="FileViewToolbar" type="ToolWindowToolbar">
+        <CommandFlag>DefaultDocked</CommandFlag>
+        <Strings>
+          <ButtonText>File View Toolbar</ButtonText>
+        </Strings>
+      </Menu>
+      <Menu guid="FileView" id="FileContextMenu" type="Context">
+        <Strings>
+          <CommandName>File Context Menu</CommandName>
+        </Strings>
+      </Menu>
+      <Menu guid="FileView" id="FolderContextMenu" type="Context">
+        <Strings>
+          <CommandName>Folder Context Menu</CommandName>
+        </Strings>
+      </Menu>
+      <Menu guid="FileView" id="AdditionalRootContextMenu" type="Context">
+        <Strings>
+          <CommandName>Additional Root Context Menu</CommandName>
+        </Strings>
+      </Menu>
+    </Menus>
+
+    <Groups>
+      <Group guid="FileView" id="ShowWindowGroup" priority="0x0600">
+        <Parent guid="VSMainMenu" id="View"/>
+      </Group>
+
+      <Group guid="FileView" id="ToolbarGroup" priority="0x0000">
+        <Parent guid="FileView" id="FileViewToolbar"/>
+      </Group>
+
+      <Group guid="FileView" id="FileOpenGroup" priority="0x0100">
+        <Parent guid="FileView" id="FileContextMenu"/>
+      </Group>
+      <Group guid="FileView" id="FilePathGroup" priority="0x0200">
+        <Parent guid="FileView" id="FileContextMenu"/>
+      </Group>
+      <Group guid="FileView" id="FileDeleteGroup" priority="0x0300">
+        <Parent guid="FileView" id="FileContextMenu"/>
+      </Group>
+
+      <Group guid="FileView" id="FolderOpenGroup" priority="0x0100">
+        <Parent guid="FileView" id="FolderContextMenu"/>
+      </Group>
+      <Group guid="FileView" id="FolderPathGroup" priority="0x0200">
+        <Parent guid="FileView" id="FolderContextMenu"/>
+      </Group>
+      <Group guid="FileView" id="FolderDeleteGroup" priority="0x0300">
+        <Parent guid="FileView" id="FolderContextMenu"/>
+      </Group>
+      <Group guid="FileView" id="FolderRefreshGroup" priority="0x0400">
+        <Parent guid="FileView" id="FolderContextMenu"/>
+      </Group>
+
+      <Group guid="FileView" id="AdditionalRootOpenGroup" priority="0x0100">
+        <Parent guid="FileView" id="AdditionalRootContextMenu"/>
+      </Group>
+      <Group guid="FileView" id="AdditionalRootRemoveGroup" priority="0x0200">
+        <Parent guid="FileView" id="AdditionalRootContextMenu"/>
+      </Group>
+    </Groups>
+
+    <Buttons>
+      <Button guid="FileView" id="ShowFileViewCommand" priority="0x0100" type="Button">
+        <Parent guid="FileView" id="ShowWindowGroup" />
+        <Icon guid="ImageCatalogGuid" id="FolderOpened" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <Strings>
+          <ButtonText>File View</ButtonText>
+          <LocCanonicalName>.FileView.ShowFileView</LocCanonicalName>
+        </Strings>
+      </Button>
+
+      <Button guid="FileView" id="RefreshCommand" priority="0x0100" type="Button">
+        <Parent guid="FileView" id="ToolbarGroup" />
+        <Icon guid="ImageCatalogGuid" id="Refresh" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <Strings>
+          <ButtonText>Refresh</ButtonText>
+        </Strings>
+      </Button>
+
+      <Button guid="FileView" id="AddFolderCommand" priority="0x0200" type="Button">
+        <Parent guid="FileView" id="ToolbarGroup" />
+        <Icon guid="ImageCatalogGuid" id="NewFolder" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <Strings>
+          <ButtonText>Add Folder</ButtonText>
+        </Strings>
+      </Button>
+
+      <Button guid="FileView" id="OpenItemCommand" priority="0x0100" type="Button">
+        <Parent guid="FileView" id="FileOpenGroup" />
+        <Icon guid="ImageCatalogGuid" id="Document" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <CommandFlag>DynamicVisibility</CommandFlag>
+        <Strings>
+          <ButtonText>Open</ButtonText>
+        </Strings>
+      </Button>
+
+      <Button guid="FileView" id="OpenInExplorerCommand" priority="0x0200" type="Button">
+        <Parent guid="FileView" id="FileOpenGroup" />
+        <Icon guid="ImageCatalogGuid" id="OpenFolder" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <Strings>
+          <ButtonText>Open in File Explorer</ButtonText>
+        </Strings>
+      </Button>
+
+      <Button guid="FileView" id="OpenInVSCodeCommand" priority="0x0300" type="Button">
+        <Parent guid="FileView" id="FileOpenGroup" />
+        <Icon guid="ImageCatalogGuid" id="VisualStudioCode" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <Strings>
+          <ButtonText>Open in VS Code</ButtonText>
+        </Strings>
+      </Button>
+
+      <Button guid="FileView" id="CopyPathCommand" priority="0x0100" type="Button">
+        <Parent guid="FileView" id="FilePathGroup" />
+        <Icon guid="ImageCatalogGuid" id="Copy" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <Strings>
+          <ButtonText>Copy Path</ButtonText>
+        </Strings>
+      </Button>
+
+      <Button guid="FileView" id="CopyRelativePathCommand" priority="0x0200" type="Button">
+        <Parent guid="FileView" id="FilePathGroup" />
+        <Icon guid="ImageCatalogGuid" id="CopyItem" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <Strings>
+          <ButtonText>Copy Relative Path</ButtonText>
+        </Strings>
+      </Button>
+
+      <Button guid="FileView" id="DeleteItemCommand" priority="0x0100" type="Button">
+        <Parent guid="FileView" id="FileDeleteGroup" />
+        <Icon guid="ImageCatalogGuid" id="Cancel" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <Strings>
+          <ButtonText>Delete</ButtonText>
+        </Strings>
+      </Button>
+
+      <Button guid="FileView" id="RemoveFolderCommand" priority="0x0100" type="Button">
+        <Parent guid="FileView" id="AdditionalRootRemoveGroup" />
+        <Icon guid="ImageCatalogGuid" id="Remove" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <Strings>
+          <ButtonText>Remove from File View</ButtonText>
+        </Strings>
+      </Button>
+    </Buttons>
+  </Commands>
+
+  <CommandPlacements>
+    <CommandPlacement guid="FileView" id="OpenItemCommand" priority="0x0100">
+      <Parent guid="FileView" id="FolderOpenGroup"/>
+    </CommandPlacement>
+    <CommandPlacement guid="FileView" id="OpenInExplorerCommand" priority="0x0200">
+      <Parent guid="FileView" id="FolderOpenGroup"/>
+    </CommandPlacement>
+    <CommandPlacement guid="FileView" id="OpenInVSCodeCommand" priority="0x0300">
+      <Parent guid="FileView" id="FolderOpenGroup"/>
+    </CommandPlacement>
+    <CommandPlacement guid="FileView" id="CopyPathCommand" priority="0x0100">
+      <Parent guid="FileView" id="FolderPathGroup"/>
+    </CommandPlacement>
+    <CommandPlacement guid="FileView" id="CopyRelativePathCommand" priority="0x0200">
+      <Parent guid="FileView" id="FolderPathGroup"/>
+    </CommandPlacement>
+    <CommandPlacement guid="FileView" id="DeleteItemCommand" priority="0x0100">
+      <Parent guid="FileView" id="FolderDeleteGroup"/>
+    </CommandPlacement>
+    <CommandPlacement guid="FileView" id="RefreshCommand" priority="0x0100">
+      <Parent guid="FileView" id="FolderRefreshGroup"/>
+    </CommandPlacement>
+    <CommandPlacement guid="FileView" id="OpenInExplorerCommand" priority="0x0100">
+      <Parent guid="FileView" id="AdditionalRootOpenGroup"/>
+    </CommandPlacement>
+    <CommandPlacement guid="FileView" id="OpenInVSCodeCommand" priority="0x0200">
+      <Parent guid="FileView" id="AdditionalRootOpenGroup"/>
+    </CommandPlacement>
+    <CommandPlacement guid="FileView" id="CopyPathCommand" priority="0x0300">
+      <Parent guid="FileView" id="AdditionalRootOpenGroup"/>
+    </CommandPlacement>
+    <CommandPlacement guid="FileView" id="RefreshCommand" priority="0x0400">
+      <Parent guid="FileView" id="AdditionalRootOpenGroup"/>
+    </CommandPlacement>
+  </CommandPlacements>
+
+  <Symbols>
+    <GuidSymbol name="ImageCatalogGuid" value="{ae27a6b0-e345-4288-96df-5eaf394ee369}">
+      <!-- Present in VS image catalog; may be missing from older KnownImageIds.vsct packages -->
+      <IDSymbol name="VisualStudioCode" value="4072" />
+    </GuidSymbol>
+
+    <GuidSymbol name="FileView" value="{71e85a30-a034-4a8c-9acb-c513a4ae9775}">
+      <IDSymbol name="ShowWindowGroup" value="0x0001" />
+      <IDSymbol name="ToolbarGroup" value="0x0002" />
+      <IDSymbol name="FileOpenGroup" value="0x1100" />
+      <IDSymbol name="FilePathGroup" value="0x1101" />
+      <IDSymbol name="FileDeleteGroup" value="0x1102" />
+      <IDSymbol name="FolderOpenGroup" value="0x1200" />
+      <IDSymbol name="FolderPathGroup" value="0x1201" />
+      <IDSymbol name="FolderDeleteGroup" value="0x1202" />
+      <IDSymbol name="FolderRefreshGroup" value="0x1203" />
+      <IDSymbol name="AdditionalRootOpenGroup" value="0x1300" />
+      <IDSymbol name="AdditionalRootRemoveGroup" value="0x1301" />
+      <IDSymbol name="FileViewToolbar" value="0x1000" />
+      <IDSymbol name="FileContextMenu" value="0x1001" />
+      <IDSymbol name="FolderContextMenu" value="0x1002" />
+      <IDSymbol name="AdditionalRootContextMenu" value="0x1003" />
+      <IDSymbol name="ShowFileViewCommand" value="0x0100" />
+      <IDSymbol name="OpenItemCommand" value="0x0101" />
+      <IDSymbol name="OpenInExplorerCommand" value="0x0102" />
+      <IDSymbol name="OpenInVSCodeCommand" value="0x0103" />
+      <IDSymbol name="CopyPathCommand" value="0x0104" />
+      <IDSymbol name="CopyRelativePathCommand" value="0x0105" />
+      <IDSymbol name="DeleteItemCommand" value="0x0106" />
+      <IDSymbol name="RefreshCommand" value="0x0107" />
+      <IDSymbol name="AddFolderCommand" value="0x0108" />
+      <IDSymbol name="RemoveFolderCommand" value="0x0109" />
+    </GuidSymbol>
+  </Symbols>
+</CommandTable>

@@ -1,0 +1,180 @@
+﻿using System.Threading.Tasks;
+using FileView.Models;
+using FileView.Services;
+using FileView.ToolWindows;
+
+namespace FileView
+{
+    internal static class FileViewCommandHelpers
+    {
+        public static FileSystemItem? GetTarget()
+        {
+            FileViewControl? control = FileViewControl.Instance;
+            return control?.RightClickedNode ?? control?.SelectedNode;
+        }
+
+        public static FileViewControl? Control => FileViewControl.Instance;
+    }
+
+    [Command(PackageIds.OpenItemCommand)]
+    internal sealed class OpenItemCommand : BaseCommand<OpenItemCommand>
+    {
+        protected override void BeforeQueryStatus(EventArgs e)
+        {
+            FileSystemItem? item = FileViewCommandHelpers.GetTarget();
+            Command.Visible = item is not null && !item.IsAdditionalRoot;
+            Command.Enabled = Command.Visible;
+            if (item is not null)
+            {
+                Command.Text = item.IsDirectory ? "Toggle Expand" : "Open";
+            }
+        }
+
+        protected override async Task ExecuteAsync(OleMenuCmdEventArgs e)
+        {
+            if (FileViewCommandHelpers.GetTarget() is FileSystemItem item)
+            {
+                await FileOperations.OpenAsync(item);
+            }
+        }
+    }
+
+    [Command(PackageIds.OpenInExplorerCommand)]
+    internal sealed class OpenInExplorerCommand : BaseCommand<OpenInExplorerCommand>
+    {
+        protected override void BeforeQueryStatus(EventArgs e)
+        {
+            Command.Enabled = FileViewCommandHelpers.GetTarget() is not null;
+        }
+
+        protected override Task ExecuteAsync(OleMenuCmdEventArgs e)
+        {
+            if (FileViewCommandHelpers.GetTarget() is FileSystemItem item)
+            {
+                FileOperations.OpenInExplorer(item);
+            }
+
+            return Task.CompletedTask;
+        }
+    }
+
+    [Command(PackageIds.OpenInVSCodeCommand)]
+    internal sealed class OpenInVSCodeCommand : BaseCommand<OpenInVSCodeCommand>
+    {
+        protected override void BeforeQueryStatus(EventArgs e)
+        {
+            Command.Enabled = FileViewCommandHelpers.GetTarget() is not null;
+        }
+
+        protected override Task ExecuteAsync(OleMenuCmdEventArgs e)
+        {
+            if (FileViewCommandHelpers.GetTarget() is FileSystemItem item)
+            {
+                FileOperations.OpenInVSCode(item);
+            }
+
+            return Task.CompletedTask;
+        }
+    }
+
+    [Command(PackageIds.CopyPathCommand)]
+    internal sealed class CopyPathCommand : BaseCommand<CopyPathCommand>
+    {
+        protected override void BeforeQueryStatus(EventArgs e)
+        {
+            Command.Enabled = FileViewCommandHelpers.GetTarget() is not null;
+        }
+
+        protected override Task ExecuteAsync(OleMenuCmdEventArgs e)
+        {
+            if (FileViewCommandHelpers.GetTarget() is FileSystemItem item)
+            {
+                FileOperations.CopyPath(item);
+            }
+
+            return Task.CompletedTask;
+        }
+    }
+
+    [Command(PackageIds.CopyRelativePathCommand)]
+    internal sealed class CopyRelativePathCommand : BaseCommand<CopyRelativePathCommand>
+    {
+        protected override void BeforeQueryStatus(EventArgs e)
+        {
+            Command.Enabled = FileViewCommandHelpers.GetTarget() is not null;
+        }
+
+        protected override Task ExecuteAsync(OleMenuCmdEventArgs e)
+        {
+            if (FileViewCommandHelpers.GetTarget() is FileSystemItem item)
+            {
+                FileOperations.CopyRelativePath(item, FileViewCommandHelpers.Control?.RootPath);
+            }
+
+            return Task.CompletedTask;
+        }
+    }
+
+    [Command(PackageIds.DeleteItemCommand)]
+    internal sealed class DeleteItemCommand : BaseCommand<DeleteItemCommand>
+    {
+        protected override void BeforeQueryStatus(EventArgs e)
+        {
+            FileSystemItem? item = FileViewCommandHelpers.GetTarget();
+            Command.Enabled = item is not null && item.Parent is not null && !item.IsRoot;
+        }
+
+        protected override async Task ExecuteAsync(OleMenuCmdEventArgs e)
+        {
+            if (FileViewCommandHelpers.GetTarget() is FileSystemItem item)
+            {
+                await FileOperations.DeleteAsync(item);
+            }
+        }
+    }
+
+    [Command(PackageIds.RefreshCommand)]
+    internal sealed class RefreshCommand : BaseCommand<RefreshCommand>
+    {
+        protected override Task ExecuteAsync(OleMenuCmdEventArgs e)
+        {
+            FileViewCommandHelpers.Control?.Refresh();
+            return Task.CompletedTask;
+        }
+    }
+
+    [Command(PackageIds.AddFolderCommand)]
+    internal sealed class AddFolderCommand : BaseCommand<AddFolderCommand>
+    {
+        protected override void BeforeQueryStatus(EventArgs e)
+        {
+            Command.Enabled = !string.IsNullOrEmpty(FileViewCommandHelpers.Control?.RootPath);
+        }
+
+        protected override Task ExecuteAsync(OleMenuCmdEventArgs e)
+        {
+            FileViewCommandHelpers.Control?.AddFolder();
+            return Task.CompletedTask;
+        }
+    }
+
+    [Command(PackageIds.RemoveFolderCommand)]
+    internal sealed class RemoveFolderCommand : BaseCommand<RemoveFolderCommand>
+    {
+        protected override void BeforeQueryStatus(EventArgs e)
+        {
+            FileSystemItem? item = FileViewCommandHelpers.GetTarget();
+            Command.Enabled = item is { IsAdditionalRoot: true };
+        }
+
+        protected override Task ExecuteAsync(OleMenuCmdEventArgs e)
+        {
+            if (FileViewCommandHelpers.GetTarget() is FileSystemItem item)
+            {
+                FileViewCommandHelpers.Control?.RemoveAdditionalRoot(item);
+            }
+
+            return Task.CompletedTask;
+        }
+    }
+}
