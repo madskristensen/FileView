@@ -20,8 +20,8 @@ jobs:
     env:
       Configuration: Release
       DeployExtension: False
-      Solution: StartScreen.slnx
-      TestProject: test\StartScreen.Test\StartScreen.Test.csproj
+      Solution: FileView.slnx
+      TestProject: test\FileView.Test\FileView.Test.csproj
       VsixManifestPath: src\source.extension.vsixmanifest
       VsixManifestSourcePath: src\source.extension.cs
 
@@ -67,7 +67,7 @@ jobs:
       uses: actions/upload-artifact@v7
       with:
         name: ${{ github.event.repository.name }}.vsix
-        path: src\bin\${{ env.Configuration }}\net48\StartScreen.vsix
+        path: src\bin\${{ env.Configuration }}\net48\FileView.vsix
 
   publish:
     if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
