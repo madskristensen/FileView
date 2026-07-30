@@ -15,7 +15,7 @@ namespace FileView.Test
             GitStatusMap map = GitStatusParser.Parse(output);
 
             Assert.IsTrue(map.IsEmpty);
-            Assert.AreEqual(GitStatus.None, map.GetStatus("src/file.cs"));
+            Assert.AreEqual(GitStatus.Unmodified, map.GetStatus("src/file.cs"));
         }
 
         [TestMethod]
@@ -42,7 +42,7 @@ namespace FileView.Test
             GitStatusMap map = GitStatusParser.Parse("R  new.txt\0old.txt\0?? other.txt\0");
 
             Assert.AreEqual(GitStatus.Modified, map.GetStatus("new.txt"));
-            Assert.AreEqual(GitStatus.None, map.GetStatus("old.txt"));
+            Assert.AreEqual(GitStatus.Unmodified, map.GetStatus("old.txt"));
             Assert.AreEqual(GitStatus.Untracked, map.GetStatus("other.txt"));
         }
 
@@ -69,7 +69,7 @@ namespace FileView.Test
         {
             GitStatusMap map = GitStatusParser.Parse("!! src/bin/\0");
 
-            Assert.AreEqual(GitStatus.None, map.GetStatus("src"));
+            Assert.AreEqual(GitStatus.Unmodified, map.GetStatus("src"));
             Assert.AreEqual(GitStatus.Ignored, map.GetStatus("src/bin"));
         }
 
@@ -112,7 +112,7 @@ namespace FileView.Test
         {
             GitStatusMap map = GitStatusParser.Parse("!! bin/\0");
 
-            Assert.AreEqual(GitStatus.None, map.GetStatus("binaries/a.txt"));
+            Assert.AreEqual(GitStatus.Unmodified, map.GetStatus("binaries/a.txt"));
         }
 
         [TestMethod]
@@ -125,11 +125,11 @@ namespace FileView.Test
         }
 
         [TestMethod]
-        public void GetStatus_ForRepositoryRoot_ReturnsNone()
+        public void GetStatus_ForRepositoryRoot_ReturnsUnmodified()
         {
             GitStatusMap map = GitStatusParser.Parse(" M src/a.cs\0");
 
-            Assert.AreEqual(GitStatus.None, map.GetStatus(string.Empty));
+            Assert.AreEqual(GitStatus.Unmodified, map.GetStatus(string.Empty));
         }
 
         [TestMethod]

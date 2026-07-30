@@ -128,12 +128,15 @@ move.
 
 ## See what changed at a glance
 
-When the folder lives in a Git repository, the tree colours itself from
-`git status`. New and untracked files are green, edited files are amber,
-and merge conflicts are red. Folders inherit the strongest state of
-anything inside them, so you can spot the changed corner of the tree
-without expanding it. Ignored files stay dimmed instead of coloured.
-The colours refresh whenever files change on disk or you save a document.
+When the folder lives in a Git repository, the tree shows the same status
+glyphs as Solution Explorer - a padlock for tracked files that match HEAD,
+a plus for new ones, a checkmark for edited ones, and a conflict badge
+during a merge. Names are colour coded to match: green for new and
+untracked, amber for edited, red for conflicts. Folders inherit the
+strongest state of anything inside them, so you can spot the changed
+corner of the tree without expanding it. Ignored files stay dimmed and
+carry no glyph. Everything refreshes when files change on disk or you
+save a document, and folders outside a repository are left alone.
 
 ## Always current, always at home
 

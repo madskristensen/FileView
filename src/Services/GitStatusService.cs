@@ -25,8 +25,6 @@ namespace FileView.Services
 
         public static GitStatusService Instance { get; } = new GitStatusService();
 
-        public bool HasData => _repositories.Count > 0;
-
         public GitStatus GetStatus(string fullPath, bool isDirectory)
         {
             IReadOnlyList<Repository> repositories = _repositories;
@@ -136,11 +134,9 @@ namespace FileView.Services
                     continue;
                 }
 
-                GitStatusMap map = GitStatusParser.Parse(output);
-                if (!map.IsEmpty)
-                {
-                    repositories.Add(new Repository(gitRoot, map, output));
-                }
+                // A clean repository reports nothing, but its files are still tracked, so the
+                // repository is recorded either way.
+                repositories.Add(new Repository(gitRoot, GitStatusParser.Parse(output), output));
             }
 
             return repositories;

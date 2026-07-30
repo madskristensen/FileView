@@ -26,7 +26,8 @@ namespace FileView.Services
         /// <summary>
         /// Returns the state of a path relative to the repository root. Git collapses a wholly
         /// untracked or ignored folder into a single entry, so anything below one is resolved by
-        /// prefix instead of by an entry of its own.
+        /// prefix instead of by an entry of its own. A map only exists for a real repository, so
+        /// anything git did not report is tracked and unchanged.
         /// </summary>
         public GitStatus GetStatus(string relativePath)
         {
@@ -34,7 +35,7 @@ namespace FileView.Services
 
             if (normalized.Length == 0)
             {
-                return GitStatus.None;
+                return GitStatus.Unmodified;
             }
 
             if (_statuses.TryGetValue(normalized, out GitStatus status))
@@ -43,7 +44,7 @@ namespace FileView.Services
             }
 
             // Collapsed folders can nest, so the deepest one describes the path best.
-            GitStatus inherited = GitStatus.None;
+            GitStatus inherited = GitStatus.Unmodified;
             int bestLength = 0;
 
             foreach (DirectoryPrefix prefix in _directoryPrefixes)
