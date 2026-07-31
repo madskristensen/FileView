@@ -154,7 +154,10 @@ namespace FileView.ToolWindows
 
                     for (int i = 0; i < items.Length; i++)
                     {
-                        items[i].GitStatus = statuses[i];
+                        if (items[i].GitStatus != statuses[i])
+                        {
+                            items[i].GitStatus = statuses[i];
+                        }
                     }
                 }
                 catch (OperationCanceledException)
@@ -223,11 +226,29 @@ namespace FileView.ToolWindows
             try
             {
                 string[] paths = await Task.Run(() => ResolveRootPaths(rootPath, cts.Token), cts.Token);
-                RootLoadData[] roots;
+
+                // Directory scans and Git discovery/status run together so time-to-first-paint is
+                // max(scan, git) rather than scan + git. Status is ready before any row is shown
+                // so ignored items never appear and then vanish.
+                Task<GitDiscovery> discoveryTask = Task.Run(
+                    () => DiscoverGit(paths, cts.Token),
+                    cts.Token);
+
+                RootLoadData[] scanned;
                 using (var gate = new SemaphoreSlim(4))
                 {
-                    roots = await Task.WhenAll(paths.Select(
-                        (path, index) => ScanRootAsync(path, index != 0, gate, cts.Token)));
+                    Task<RootLoadData>[] scanTasks = paths.Select(
+                        (path, index) => ScanRootAsync(path, index != 0, gate, cts.Token)).ToArray();
+
+                    Task gitTask = ApplyGitDiscoveryAsync(discoveryTask, cts.Token);
+                    scanned = await Task.WhenAll(scanTasks);
+                    await gitTask;
+                }
+
+                GitDiscovery discovery = await discoveryTask;
+                for (int i = 0; i < scanned.Length; i++)
+                {
+                    scanned[i].ShowsGitStatusGutter = discovery.UnderGit[i];
                 }
 
                 await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cts.Token);
@@ -236,7 +257,7 @@ namespace FileView.ToolWindows
                     return;
                 }
 
-                foreach (RootLoadData root in roots)
+                foreach (RootLoadData root in scanned)
                 {
                     var item = CreateRootItem(root.Path, root.IsAdditionalRoot, root.ShowsGitStatusGutter);
                     item.EnsureChildrenLoaded(root.Entries);
@@ -253,7 +274,6 @@ namespace FileView.ToolWindows
                 _watcher.Changed += OnWatchedFilesChanged;
                 _watcher.Reset(_roots);
                 UpdateEmptyState();
-                QueueGitStatusRefresh();
             }
             catch (OperationCanceledException)
             {
@@ -274,6 +294,36 @@ namespace FileView.ToolWindows
             }
         }
 
+        private static GitDiscovery DiscoverGit(IReadOnlyList<string> paths, CancellationToken cancellationToken)
+        {
+            var underGit = new bool[paths.Count];
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var gitRoots = new List<string>();
+
+            for (int i = 0; i < paths.Count; i++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                string? gitRoot = RootPathResolver.FindGitRoot(paths[i]);
+                underGit[i] = gitRoot != null;
+                if (gitRoot != null && seen.Add(gitRoot))
+                {
+                    gitRoots.Add(gitRoot);
+                }
+            }
+
+            return new GitDiscovery(underGit, gitRoots);
+        }
+
+        private static async Task ApplyGitDiscoveryAsync(
+            Task<GitDiscovery> discoveryTask,
+            CancellationToken cancellationToken)
+        {
+            GitDiscovery discovery = await discoveryTask;
+            // Empty gitRoots clears the previous solution's cache.
+            await GitStatusService.Instance.RefreshGitRootsAsync(discovery.GitRoots, cancellationToken);
+        }
+
         private static async Task<RootLoadData> ScanRootAsync(
             string path,
             bool isAdditionalRoot,
@@ -284,11 +334,7 @@ namespace FileView.ToolWindows
             try
             {
                 return await Task.Run(
-                    () => new RootLoadData(
-                        path,
-                        isAdditionalRoot,
-                        DirectoryScanner.Scan(path),
-                        showsGitStatusGutter: RootPathResolver.FindGitRoot(path) != null),
+                    () => new RootLoadData(path, isAdditionalRoot, DirectoryScanner.Scan(path)),
                     cancellationToken);
             }
             finally
@@ -1058,11 +1104,21 @@ namespace FileView.ToolWindows
                 return;
             }
 
-            (IReadOnlyList<DirectoryEntry> entries, bool showsGitStatusGutter) = await Task.Run(() =>
-            (
-                DirectoryScanner.Scan(absolute),
-                RootPathResolver.FindGitRoot(absolute) != null
-            ));
+            string[] statusRoots = _roots.Select(r => r.FullPath).Append(absolute).ToArray();
+
+            Task<(IReadOnlyList<DirectoryEntry> Entries, bool ShowsGitStatusGutter)> prepareTask = Task.Run(() =>
+            {
+                IReadOnlyList<DirectoryEntry> scanned = DirectoryScanner.Scan(absolute);
+                bool underGit = RootPathResolver.FindGitRoot(absolute) != null;
+                return (scanned, underGit);
+            });
+
+            // Full tree-root refresh keeps nested repos consistent; runs beside the directory scan.
+            Task gitTask = GitStatusService.Instance.RefreshAsync(statusRoots, CancellationToken.None);
+
+            (IReadOnlyList<DirectoryEntry> entries, bool showsGitStatusGutter) = await prepareTask;
+            await gitTask;
+
             await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
 
             _additionalAbsoluteRoots.Add(absolute);
@@ -1130,6 +1186,7 @@ namespace FileView.ToolWindows
             item.ExpandedIcon = isAdditionalRoot
                 ? KnownMonikers.LinkedFolderOpened
                 : IconProvider.Instance.GetExpandedIcon(path, item.Name, isDirectory: true);
+            item.RefreshGitStatus();
 
             return item;
         }
@@ -1184,16 +1241,11 @@ namespace FileView.ToolWindows
 
         private sealed class RootLoadData
         {
-            public RootLoadData(
-                string path,
-                bool isAdditionalRoot,
-                IReadOnlyList<DirectoryEntry> entries,
-                bool showsGitStatusGutter)
+            public RootLoadData(string path, bool isAdditionalRoot, IReadOnlyList<DirectoryEntry> entries)
             {
                 Path = path;
                 IsAdditionalRoot = isAdditionalRoot;
                 Entries = entries;
-                ShowsGitStatusGutter = showsGitStatusGutter;
             }
 
             public string Path { get; }
@@ -1202,7 +1254,20 @@ namespace FileView.ToolWindows
 
             public IReadOnlyList<DirectoryEntry> Entries { get; }
 
-            public bool ShowsGitStatusGutter { get; }
+            public bool ShowsGitStatusGutter { get; set; }
+        }
+
+        private readonly struct GitDiscovery
+        {
+            public GitDiscovery(bool[] underGit, IReadOnlyList<string> gitRoots)
+            {
+                UnderGit = underGit;
+                GitRoots = gitRoots;
+            }
+
+            public bool[] UnderGit { get; }
+
+            public IReadOnlyList<string> GitRoots { get; }
         }
 
         private void DisposeWatcher()

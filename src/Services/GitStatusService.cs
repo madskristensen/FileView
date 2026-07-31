@@ -63,16 +63,42 @@ namespace FileView.Services
         /// Rebuilds the cache for every repository that owns one of <paramref name="rootPaths"/>.
         /// Returns true when the cache changed and the tree should be recoloured.
         /// </summary>
-        public async Task<bool> RefreshAsync(IReadOnlyList<string> rootPaths, CancellationToken cancellationToken)
+        public Task<bool> RefreshAsync(IReadOnlyList<string> rootPaths, CancellationToken cancellationToken)
         {
             if (rootPaths.Count == 0)
             {
-                bool had = _repositories.Count > 0;
-                _repositories = Array.Empty<Repository>();
-                return had;
+                return ClearAndReportAsync();
             }
 
-            IReadOnlyList<Repository> repositories = await LoadAsync(rootPaths, cancellationToken);
+            return ReplaceCacheAsync(LoadFromTreeRootsAsync(rootPaths, cancellationToken), cancellationToken);
+        }
+
+        /// <summary>
+        /// Rebuilds the cache from known Git repository roots, skipping parent-directory discovery.
+        /// Callers that already ran <see cref="RootPathResolver.FindGitRoot"/> should use this.
+        /// </summary>
+        public Task<bool> RefreshGitRootsAsync(IReadOnlyList<string> gitRoots, CancellationToken cancellationToken)
+        {
+            if (gitRoots.Count == 0)
+            {
+                return ClearAndReportAsync();
+            }
+
+            return ReplaceCacheAsync(LoadFromGitRootsAsync(gitRoots, cancellationToken), cancellationToken);
+        }
+
+        private Task<bool> ClearAndReportAsync()
+        {
+            bool had = _repositories.Count > 0;
+            _repositories = Array.Empty<Repository>();
+            return Task.FromResult(had);
+        }
+
+        private async Task<bool> ReplaceCacheAsync(
+            Task<IReadOnlyList<Repository>> load,
+            CancellationToken cancellationToken)
+        {
+            IReadOnlyList<Repository> repositories = await load;
 
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -111,16 +137,27 @@ namespace FileView.Services
             _repositories = Array.Empty<Repository>();
         }
 
-        private static Task<IReadOnlyList<Repository>> LoadAsync(
+        private static Task<IReadOnlyList<Repository>> LoadFromTreeRootsAsync(
             IReadOnlyList<string> rootPaths,
             CancellationToken cancellationToken)
         {
             // JoinableTaskFactory resumes after await on the UI thread. Git process IO and
             // porcelain parsing must stay off that thread or solution load freezes on large repos.
-            return Task.Run(() => LoadOffUIAsync(rootPaths, cancellationToken), cancellationToken);
+            return Task.Run(
+                () => LoadOffUIAsync(DiscoverGitRoots(rootPaths, cancellationToken), cancellationToken),
+                cancellationToken);
         }
 
-        private static async Task<IReadOnlyList<Repository>> LoadOffUIAsync(
+        private static Task<IReadOnlyList<Repository>> LoadFromGitRootsAsync(
+            IReadOnlyList<string> gitRoots,
+            CancellationToken cancellationToken)
+        {
+            return Task.Run(
+                () => LoadOffUIAsync(DedupeGitRoots(gitRoots, cancellationToken), cancellationToken),
+                cancellationToken);
+        }
+
+        private static List<string> DiscoverGitRoots(
             IReadOnlyList<string> rootPaths,
             CancellationToken cancellationToken)
         {
@@ -138,6 +175,39 @@ namespace FileView.Services
                 }
             }
 
+            return gitRoots;
+        }
+
+        private static List<string> DedupeGitRoots(
+            IReadOnlyList<string> gitRoots,
+            CancellationToken cancellationToken)
+        {
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var unique = new List<string>(gitRoots.Count);
+
+            foreach (string gitRoot in gitRoots)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                if (string.IsNullOrWhiteSpace(gitRoot))
+                {
+                    continue;
+                }
+
+                string trimmed = PathHelper.TrimTrailingSeparator(gitRoot);
+                if (seen.Add(trimmed))
+                {
+                    unique.Add(trimmed);
+                }
+            }
+
+            return unique;
+        }
+
+        private static async Task<IReadOnlyList<Repository>> LoadOffUIAsync(
+            IReadOnlyList<string> gitRoots,
+            CancellationToken cancellationToken)
+        {
             using (var gate = new SemaphoreSlim(4))
             {
                 Task<Repository?>[] tasks = gitRoots.Select(async gitRoot =>
