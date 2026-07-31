@@ -146,7 +146,10 @@
 
     <HierarchicalDataTemplate DataType="{x:Type models:FileSystemItem}"
                               ItemsSource="{Binding Children}">
-      <Grid x:Name="ItemContent" Margin="0,1" HorizontalAlignment="Stretch">
+      <Grid x:Name="ItemContent"
+            Margin="0,1"
+            HorizontalAlignment="Stretch"
+            ToolTip="{Binding GitStatusToolTip}">
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="Auto" />
           <ColumnDefinition Width="Auto" />
@@ -161,7 +164,8 @@
                             Visibility="Collapsed"
                             Margin="0,0,3,0"
                             VerticalAlignment="Center" />
-        <imaging:CrispImage Grid.Column="1"
+        <imaging:CrispImage x:Name="ItemIcon"
+                            Grid.Column="1"
                             Width="16"
                             Height="16"
                             Moniker="{Binding Icon}"
@@ -190,7 +194,7 @@
           <Setter TargetName="GitGlyph" Property="Visibility" Value="Visible" />
         </DataTrigger>
         <DataTrigger Binding="{Binding GitStatus}" Value="Ignored">
-          <Setter TargetName="ItemContent" Property="Opacity" Value="0.55" />
+          <Setter TargetName="ItemContent" Property="Opacity" Value="0.80" />
           <Setter TargetName="GitGlyph" Property="Visibility" Value="Hidden" />
         </DataTrigger>
         <DataTrigger Binding="{Binding GitStatus}" Value="Untracked">
@@ -212,6 +216,9 @@
           <Setter TargetName="NameLabel" Property="Foreground" Value="{StaticResource GitConflictBrush}" />
           <Setter TargetName="GitGlyph" Property="Moniker" Value="{x:Static catalog:KnownMonikers.Conflict}" />
           <Setter TargetName="GitGlyph" Property="Visibility" Value="Visible" />
+        </DataTrigger>
+        <DataTrigger Binding="{Binding IsExpanded}" Value="True">
+          <Setter TargetName="ItemIcon" Property="Moniker" Value="{Binding ExpandedIcon}" />
         </DataTrigger>
         <DataTrigger Binding="{Binding IsEditing}" Value="True">
           <Setter TargetName="NameLabel" Property="Visibility" Value="Collapsed" />

@@ -20,6 +20,7 @@ namespace FileView.Models
         private bool _showIgnoredFiles;
         private bool _childrenLoaded;
         private ImageMoniker _icon;
+        private ImageMoniker _expandedIcon;
         private GitStatus _gitStatus;
         private string _name = string.Empty;
 
@@ -75,6 +76,29 @@ namespace FileView.Models
             set => SetProperty(ref _icon, value);
         }
 
+        public ImageMoniker ExpandedIcon
+        {
+            get => _expandedIcon;
+            set => SetProperty(ref _expandedIcon, value);
+        }
+
+        public string? GitStatusToolTip
+        {
+            get
+            {
+                return GitStatus switch
+                {
+                    GitStatus.Unmodified => "Unchanged",
+                    GitStatus.Ignored => "Ignored by Git",
+                    GitStatus.Untracked => "Untracked",
+                    GitStatus.Added => "Pending - Add",
+                    GitStatus.Modified => "Pending - Edit",
+                    GitStatus.Conflicted => "Merge conflict",
+                    _ => null,
+                };
+            }
+        }
+
         /// <summary>
         /// The source control state used to colour this row.
         /// </summary>
@@ -84,7 +108,14 @@ namespace FileView.Models
             set
             {
                 bool wasVisible = IsVisible;
-                if (SetProperty(ref _gitStatus, value) && wasVisible != IsVisible)
+                if (!SetProperty(ref _gitStatus, value))
+                {
+                    return;
+                }
+
+                OnPropertyChanged(nameof(GitStatusToolTip));
+
+                if (wasVisible != IsVisible)
                 {
                     OnPropertyChanged(nameof(IsVisible));
                 }
@@ -424,6 +455,7 @@ namespace FileView.Models
             if (_iconResolver != null)
             {
                 item.Icon = _iconResolver.GetIcon(entry.FullPath, entry.Name, entry.IsDirectory);
+                item.ExpandedIcon = _iconResolver.GetExpandedIcon(entry.FullPath, entry.Name, entry.IsDirectory);
             }
 
             item.RefreshGitStatus();

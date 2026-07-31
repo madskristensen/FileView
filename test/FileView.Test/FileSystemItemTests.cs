@@ -500,9 +500,32 @@ namespace FileView.Test
             var root = new FileSystemItem(_tempRoot, isDirectory: true, iconResolver: icons);
             root.EnsureChildrenLoaded();
 
-            Assert.AreEqual(FakeIconResolver.FolderIcon, root.Children.Single(c => c.IsDirectory).Icon.Id);
-            Assert.AreEqual(FakeIconResolver.FileIcon, root.Children.Single(c => !c.IsDirectory).Icon.Id);
+            FileSystemItem folder = root.Children.Single(c => c.IsDirectory);
+            FileSystemItem file = root.Children.Single(c => !c.IsDirectory);
+
+            Assert.AreEqual(FakeIconResolver.FolderIcon, folder.Icon.Id);
+            Assert.AreEqual(FakeIconResolver.ExpandedFolderIcon, folder.ExpandedIcon.Id);
+            Assert.AreEqual(FakeIconResolver.FileIcon, file.Icon.Id);
+            Assert.AreEqual(FakeIconResolver.FileIcon, file.ExpandedIcon.Id);
             CollectionAssert.AreEquivalent(new[] { "sub", "a.txt" }, icons.RequestedNames);
+        }
+
+        [TestMethod]
+        public void GitStatusToolTip_DescribesTheCurrentStatus()
+        {
+            FileSystemItem item = CreateRoot();
+
+            item.GitStatus = GitStatus.Conflicted;
+
+            Assert.AreEqual("Merge conflict", item.GitStatusToolTip);
+        }
+
+        [TestMethod]
+        public void GitStatusToolTip_OutsideARepository_IsNull()
+        {
+            FileSystemItem item = CreateRoot();
+
+            Assert.IsNull(item.GitStatusToolTip);
         }
 
         [TestMethod]
@@ -589,6 +612,7 @@ namespace FileView.Test
         {
             public const int FolderIcon = 1;
             public const int FileIcon = 2;
+            public const int ExpandedFolderIcon = 3;
 
             private static readonly Guid Catalog = new Guid("2d3b1f0c-6c1e-4a0e-9f4a-1a1a1a1a1a1a");
 
@@ -597,11 +621,20 @@ namespace FileView.Test
             public ImageMoniker GetIcon(string fullPath, string name, bool isDirectory)
             {
                 RequestedNames.Add(name);
+                return CreateMoniker(isDirectory ? FolderIcon : FileIcon);
+            }
 
+            public ImageMoniker GetExpandedIcon(string fullPath, string name, bool isDirectory)
+            {
+                return CreateMoniker(isDirectory ? ExpandedFolderIcon : FileIcon);
+            }
+
+            private static ImageMoniker CreateMoniker(int id)
+            {
                 return new ImageMoniker
                 {
                     Guid = Catalog,
-                    Id = isDirectory ? FolderIcon : FileIcon,
+                    Id = id,
                 };
             }
         }

@@ -974,8 +974,11 @@ namespace FileView.ToolWindows
 
             item.SetShowIgnoredFiles(_showAllFiles);
             item.Icon = isAdditionalRoot
-                ? KnownMonikers.FolderOpened
+                ? KnownMonikers.LinkedFolderClosed
                 : IconProvider.Instance.GetIcon(path, item.Name, isDirectory: true);
+            item.ExpandedIcon = isAdditionalRoot
+                ? KnownMonikers.LinkedFolderOpened
+                : IconProvider.Instance.GetExpandedIcon(path, item.Name, isDirectory: true);
 
             return item;
         }

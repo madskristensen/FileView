@@ -7,56 +7,75 @@ namespace FileView.Services
 {
     internal sealed class IconProvider : IIconResolver
     {
-        private static readonly Dictionary<string, ImageMoniker> SpecialFolders =
-            new Dictionary<string, ImageMoniker>(StringComparer.OrdinalIgnoreCase)
+        private static readonly (ImageMoniker Closed, ImageMoniker Expanded) DefaultFolderIcons =
+            (KnownMonikers.FolderClosed, KnownMonikers.FolderOpened);
+
+        private static readonly Dictionary<string, (ImageMoniker Closed, ImageMoniker Expanded)> SpecialFolders =
+            new Dictionary<string, (ImageMoniker Closed, ImageMoniker Expanded)>(StringComparer.OrdinalIgnoreCase)
             {
-                [".git"] = KnownMonikers.Git,
-                [".vs"] = KnownMonikers.VisualStudio,
-                [".github"] = KnownMonikers.GitHub,
-                [".vscode"] = KnownMonikers.JSScript,
-                ["node_modules"] = KnownMonikers.NodejsProject,
-                ["bin"] = KnownMonikers.BinaryFile,
-                ["obj"] = KnownMonikers.BinaryFile,
-                ["packages"] = KnownMonikers.Package,
-                [".nuget"] = KnownMonikers.NuGet,
-                ["src"] = KnownMonikers.FolderOpened,
-                ["test"] = KnownMonikers.FolderOpened,
-                ["tests"] = KnownMonikers.FolderOpened,
-                ["docs"] = KnownMonikers.DocumentCollection,
-                [".idea"] = KnownMonikers.FolderClosed,
+                [".docker"] = (KnownMonikers.Docker, KnownMonikers.Docker),
+                ["docker"] = (KnownMonikers.Docker, KnownMonikers.Docker),
+                ["dockerfiles"] = (KnownMonikers.Docker, KnownMonikers.Docker),
+                [".git"] = (KnownMonikers.Git, KnownMonikers.Git),
+                ["patches"] = (KnownMonikers.Git, KnownMonikers.Git),
+                ["githooks"] = (KnownMonikers.Git, KnownMonikers.Git),
+                [".githooks"] = (KnownMonikers.Git, KnownMonikers.Git),
+                ["submodules"] = (KnownMonikers.Git, KnownMonikers.Git),
+                [".submodules"] = (KnownMonikers.Git, KnownMonikers.Git),
+                [".github"] = (KnownMonikers.GitHub, KnownMonikers.GitHub),
+                [".vs"] = (KnownMonikers.VisualStudio, KnownMonikers.VisualStudio),
+                [".vscode"] = (KnownMonikers.VisualStudioOnline, KnownMonikers.VisualStudioOnline),
+                ["node_modules"] = (KnownMonikers.NodejsProject, KnownMonikers.NodejsProject),
+                ["properties"] = (KnownMonikers.PropertiesFolderClosed, KnownMonikers.PropertiesFolderOpen),
+                ["bin"] = (KnownMonikers.ReferenceFolderClosed, KnownMonikers.ReferenceFolderOpened),
+                ["obj"] = (KnownMonikers.ReferenceFolderClosed, KnownMonikers.ReferenceFolderOpened),
+                ["wwwroot"] = (KnownMonikers.WebFolderClosed, KnownMonikers.WebFolderOpened),
+                ["packages"] = (KnownMonikers.Package, KnownMonikers.Package),
+                [".nuget"] = (KnownMonikers.NuGet, KnownMonikers.NuGet),
+                ["docs"] = (KnownMonikers.DocumentCollection, KnownMonikers.DocumentCollection),
             };
 
         // Plain dictionaries: every member asserts the UI thread, so there is nothing to
         // synchronize against.
-        private readonly Dictionary<string, ImageMoniker> _folderCache =
-            new Dictionary<string, ImageMoniker>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, (ImageMoniker Closed, ImageMoniker Expanded)> _folderCache =
+            new Dictionary<string, (ImageMoniker Closed, ImageMoniker Expanded)>(StringComparer.OrdinalIgnoreCase);
 
         private readonly Dictionary<string, ImageMoniker> _fileCache =
             new Dictionary<string, ImageMoniker>(StringComparer.OrdinalIgnoreCase);
+
+        private readonly Lazy<IVsImageService2?> _imageService =
+            new Lazy<IVsImageService2?>(() => Package.GetGlobalService(typeof(SVsImageService)) as IVsImageService2);
 
         public static IconProvider Instance { get; } = new IconProvider();
 
         public ImageMoniker GetIcon(string fullPath, string name, bool isDirectory)
         {
             ThreadHelper.ThrowIfNotOnUIThread();
-            return isDirectory ? GetFolderMoniker(name) : GetFileMoniker(fullPath);
+            return isDirectory ? GetFolderIcons(name).Closed : GetFileMoniker(fullPath);
         }
 
-        public ImageMoniker GetFolderMoniker(string folderName)
+        public ImageMoniker GetExpandedIcon(string fullPath, string name, bool isDirectory)
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            return isDirectory ? GetFolderIcons(name).Expanded : GetFileMoniker(fullPath);
+        }
+
+        private (ImageMoniker Closed, ImageMoniker Expanded) GetFolderIcons(string folderName)
         {
             ThreadHelper.ThrowIfNotOnUIThread();
 
-            if (_folderCache.TryGetValue(folderName, out ImageMoniker cached))
+            if (_folderCache.TryGetValue(folderName, out (ImageMoniker Closed, ImageMoniker Expanded) cached))
             {
                 return cached;
             }
 
-            ImageMoniker moniker = SpecialFolders.TryGetValue(folderName, out ImageMoniker special)
-                ? special
-                : KnownMonikers.FolderClosed;
+            (ImageMoniker Closed, ImageMoniker Expanded) icons =
+                SpecialFolders.TryGetValue(folderName, out (ImageMoniker Closed, ImageMoniker Expanded) special)
+                    ? special
+                    : DefaultFolderIcons;
 
-            _folderCache[folderName] = moniker;
-            return moniker;
+            _folderCache[folderName] = icons;
+            return icons;
         }
 
         public ImageMoniker GetFileMoniker(string filePath)
@@ -78,7 +97,7 @@ namespace FileView.Services
             ImageMoniker moniker = KnownMonikers.Document;
             try
             {
-                if (Package.GetGlobalService(typeof(SVsImageService)) is IVsImageService2 imageService)
+                if (_imageService.Value is IVsImageService2 imageService)
                 {
                     moniker = imageService.GetImageMonikerForFile(filePath);
                     if (moniker.Id == 0 && moniker.Guid == Guid.Empty)
