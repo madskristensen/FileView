@@ -72,14 +72,12 @@ namespace FileView
             Command.Enabled = FileViewCommandHelpers.GetTarget() is not null;
         }
 
-        protected override Task ExecuteAsync(OleMenuCmdEventArgs e)
+        protected override async Task ExecuteAsync(OleMenuCmdEventArgs e)
         {
             if (FileViewCommandHelpers.GetTarget() is FileSystemItem item)
             {
-                FileOperations.OpenInVSCode(item);
+                await FileOperations.OpenInVSCodeAsync(item);
             }
-
-            return Task.CompletedTask;
         }
     }
 

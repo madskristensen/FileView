@@ -35,16 +35,18 @@ namespace FileView.Services
                 ["docs"] = (KnownMonikers.DocumentCollection, KnownMonikers.DocumentCollection),
             };
 
-        // Plain dictionaries: every member asserts the UI thread, so there is nothing to
-        // synchronize against.
-        private readonly Dictionary<string, (ImageMoniker Closed, ImageMoniker Expanded)> _folderCache =
-            new Dictionary<string, (ImageMoniker Closed, ImageMoniker Expanded)>(StringComparer.OrdinalIgnoreCase);
+        private const int MaxFileCacheEntries = 512;
 
+        // Plain dictionary: every member asserts the UI thread, so there is nothing to
+        // synchronize against.
         private readonly Dictionary<string, ImageMoniker> _fileCache =
             new Dictionary<string, ImageMoniker>(StringComparer.OrdinalIgnoreCase);
 
-        private readonly Lazy<IVsImageService2?> _imageService =
-            new Lazy<IVsImageService2?>(() => Package.GetGlobalService(typeof(SVsImageService)) as IVsImageService2);
+        private readonly Lazy<IVsImageService2?> _imageService = new Lazy<IVsImageService2?>(() =>
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            return Package.GetGlobalService(typeof(SVsImageService)) as IVsImageService2;
+        });
 
         public static IconProvider Instance { get; } = new IconProvider();
 
@@ -60,22 +62,11 @@ namespace FileView.Services
             return isDirectory ? GetFolderIcons(name).Expanded : GetFileMoniker(fullPath);
         }
 
-        private (ImageMoniker Closed, ImageMoniker Expanded) GetFolderIcons(string folderName)
+        private static (ImageMoniker Closed, ImageMoniker Expanded) GetFolderIcons(string folderName)
         {
-            ThreadHelper.ThrowIfNotOnUIThread();
-
-            if (_folderCache.TryGetValue(folderName, out (ImageMoniker Closed, ImageMoniker Expanded) cached))
-            {
-                return cached;
-            }
-
-            (ImageMoniker Closed, ImageMoniker Expanded) icons =
-                SpecialFolders.TryGetValue(folderName, out (ImageMoniker Closed, ImageMoniker Expanded) special)
-                    ? special
-                    : DefaultFolderIcons;
-
-            _folderCache[folderName] = icons;
-            return icons;
+            return SpecialFolders.TryGetValue(folderName, out (ImageMoniker Closed, ImageMoniker Expanded) special)
+                ? special
+                : DefaultFolderIcons;
         }
 
         public ImageMoniker GetFileMoniker(string filePath)
@@ -110,6 +101,11 @@ namespace FileView.Services
             {
                 ex.LogError();
                 moniker = KnownMonikers.Document;
+            }
+
+            if (_fileCache.Count >= MaxFileCacheEntries)
+            {
+                _fileCache.Clear();
             }
 
             _fileCache[cacheKey] = moniker;

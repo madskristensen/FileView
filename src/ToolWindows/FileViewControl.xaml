@@ -24,20 +24,34 @@
       <Setter Property="Focusable" Value="False" />
       <Setter Property="Width" Value="16" />
       <Setter Property="Height" Value="16" />
+      <Setter Property="Foreground"
+              Value="{DynamicResource {x:Static platformUI:TreeViewColors.GlyphBrushKey}}" />
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="ToggleButton">
-            <Border Background="Transparent" Width="16" Height="16">
+            <Border Background="Transparent" Width="16" Height="16" Padding="5">
               <Path x:Name="ExpandPath"
-                    HorizontalAlignment="Center"
-                    VerticalAlignment="Center"
-                    Data="M 1 0 L 5 4 L 1 8 Z"
-                    Fill="{TemplateBinding Foreground}"
-                    Opacity="0.7" />
+                    Data="M0,0 L0,6 L6,0 Z"
+                    Fill="Transparent"
+                    Stroke="{TemplateBinding Foreground}"
+                    UseLayoutRounding="True">
+                <Path.RenderTransform>
+                  <RotateTransform Angle="135" CenterX="3" CenterY="3" />
+                </Path.RenderTransform>
+              </Path>
             </Border>
             <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Foreground"
+                        Value="{DynamicResource {x:Static platformUI:TreeViewColors.GlyphMouseOverBrushKey}}" />
+              </Trigger>
               <Trigger Property="IsChecked" Value="True">
-                <Setter TargetName="ExpandPath" Property="Data" Value="M 0 2 L 8 2 L 4 6 Z" />
+                <Setter TargetName="ExpandPath" Property="RenderTransform">
+                  <Setter.Value>
+                    <RotateTransform Angle="180" CenterX="3" CenterY="3" />
+                  </Setter.Value>
+                </Setter>
+                <Setter TargetName="ExpandPath" Property="Fill" Value="{TemplateBinding Foreground}" />
               </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>

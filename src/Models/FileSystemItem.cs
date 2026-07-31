@@ -12,6 +12,7 @@ namespace FileView.Models
         private readonly ObservableCollection<FileSystemItem> _children = new ObservableCollection<FileSystemItem>();
         private readonly IIconResolver? _iconResolver;
         private readonly IGitStatusResolver? _gitStatusResolver;
+        private readonly bool _loadChildrenSynchronouslyOnExpand;
         private bool _isExpanded;
         private bool _isSelected;
         private bool _isMultiSelected;
@@ -36,7 +37,8 @@ namespace FileView.Models
             FileSystemItem? parent = null,
             bool isAdditionalRoot = false,
             IIconResolver? iconResolver = null,
-            IGitStatusResolver? gitStatusResolver = null)
+            IGitStatusResolver? gitStatusResolver = null,
+            bool loadChildrenSynchronouslyOnExpand = true)
         {
             FullPath = fullPath;
             IsDirectory = isDirectory;
@@ -44,6 +46,7 @@ namespace FileView.Models
             IsAdditionalRoot = isAdditionalRoot;
             _iconResolver = iconResolver;
             _gitStatusResolver = gitStatusResolver;
+            _loadChildrenSynchronouslyOnExpand = loadChildrenSynchronouslyOnExpand;
             _name = PathHelper.GetLeafName(fullPath);
 
             if (isDirectory)
@@ -132,7 +135,7 @@ namespace FileView.Models
                     return;
                 }
 
-                if (value)
+                if (value && _loadChildrenSynchronouslyOnExpand)
                 {
                     EnsureChildrenLoaded();
                 }
@@ -222,6 +225,11 @@ namespace FileView.Models
 
         public void EnsureChildrenLoaded()
         {
+            EnsureChildrenLoaded(DirectoryScanner.Scan(FullPath));
+        }
+
+        internal void EnsureChildrenLoaded(IReadOnlyList<DirectoryEntry> entries)
+        {
             if (_childrenLoaded || !IsDirectory)
             {
                 return;
@@ -230,7 +238,7 @@ namespace FileView.Models
             _childrenLoaded = true;
             _children.Clear();
 
-            foreach (DirectoryEntry entry in DirectoryScanner.Scan(FullPath))
+            foreach (DirectoryEntry entry in entries)
             {
                 _children.Add(CreateChild(entry));
             }
@@ -243,14 +251,17 @@ namespace FileView.Models
         /// </summary>
         public void RefreshChildren()
         {
+            RefreshChildren(DirectoryScanner.Scan(FullPath));
+        }
+
+        internal void RefreshChildren(IReadOnlyList<DirectoryEntry> entries)
+        {
             if (!IsDirectory || !_childrenLoaded)
             {
                 // Nothing has been materialized yet; the placeholder already forces a fresh
                 // read the next time this node is expanded.
                 return;
             }
-
-            IReadOnlyList<DirectoryEntry> entries = DirectoryScanner.Scan(FullPath);
 
             var desired = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
             foreach (DirectoryEntry entry in entries)
@@ -448,7 +459,8 @@ namespace FileView.Models
                 parent: this,
                 isAdditionalRoot: false,
                 iconResolver: _iconResolver,
-                gitStatusResolver: _gitStatusResolver);
+                gitStatusResolver: _gitStatusResolver,
+                loadChildrenSynchronouslyOnExpand: _loadChildrenSynchronouslyOnExpand);
 
             item.SetShowIgnoredFiles(_showIgnoredFiles);
 

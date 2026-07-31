@@ -32,7 +32,7 @@ namespace FileView.Services
 
             foreach (FileSystemItem root in roots)
             {
-                if (!root.IsDirectory || !Directory.Exists(root.FullPath))
+                if (!root.IsDirectory)
                 {
                     continue;
                 }

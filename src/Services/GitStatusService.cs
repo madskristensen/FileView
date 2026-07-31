@@ -72,9 +72,7 @@ namespace FileView.Services
                 return had;
             }
 
-            IReadOnlyList<Repository> repositories = await Task.Run(
-                () => Load(rootPaths, cancellationToken),
-                cancellationToken);
+            IReadOnlyList<Repository> repositories = await LoadAsync(rootPaths, cancellationToken);
 
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -99,7 +97,7 @@ namespace FileView.Services
             for (int i = 0; i < current.Count; i++)
             {
                 if (!string.Equals(current[i].Root, candidate[i].Root, StringComparison.OrdinalIgnoreCase)
-                    || !string.Equals(current[i].Signature, candidate[i].Signature, StringComparison.Ordinal))
+                    || !current[i].Signature.Equals(candidate[i].Signature))
                 {
                     return false;
                 }
@@ -113,36 +111,63 @@ namespace FileView.Services
             _repositories = Array.Empty<Repository>();
         }
 
-        private static IReadOnlyList<Repository> Load(IReadOnlyList<string> rootPaths, CancellationToken cancellationToken)
+        private static async Task<IReadOnlyList<Repository>> LoadAsync(
+            IReadOnlyList<string> rootPaths,
+            CancellationToken cancellationToken)
         {
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var repositories = new List<Repository>();
-
-            foreach (string rootPath in rootPaths)
+            string[] gitRoots = await Task.Run(() =>
             {
-                cancellationToken.ThrowIfCancellationRequested();
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var roots = new List<string>();
 
-                string? gitRoot = RootPathResolver.FindGitRoot(rootPath);
-                if (gitRoot is null || !seen.Add(gitRoot))
+                foreach (string rootPath in rootPaths)
                 {
-                    continue;
+                    cancellationToken.ThrowIfCancellationRequested();
+
+                    string? gitRoot = RootPathResolver.FindGitRoot(rootPath);
+                    if (gitRoot != null && seen.Add(gitRoot))
+                    {
+                        roots.Add(gitRoot);
+                    }
                 }
 
-                string? output = RunGitStatus(gitRoot);
-                if (output is null)
-                {
-                    continue;
-                }
+                return roots.ToArray();
+            }, cancellationToken);
 
-                // A clean repository reports nothing, but its files are still tracked, so the
-                // repository is recorded either way.
-                repositories.Add(new Repository(gitRoot, GitStatusParser.Parse(output), output));
+            using (var gate = new SemaphoreSlim(4))
+            {
+                Task<Repository?>[] tasks = gitRoots.Select(async gitRoot =>
+                {
+                    await gate.WaitAsync(cancellationToken);
+                    try
+                    {
+                        string? output = await RunGitStatusAsync(gitRoot, cancellationToken);
+                        if (output is null)
+                        {
+                            return null;
+                        }
+
+                        // A clean repository reports nothing, but its files are still tracked, so
+                        // the repository is recorded either way.
+                        return new Repository(
+                            gitRoot,
+                            GitStatusParser.Parse(output),
+                            StatusSignature.Create(output));
+                    }
+                    finally
+                    {
+                        gate.Release();
+                    }
+                }).ToArray();
+
+                Repository?[] repositories = await Task.WhenAll(tasks);
+                return repositories.Where(repository => repository != null).Cast<Repository>().ToList();
             }
-
-            return repositories;
         }
 
-        private static string? RunGitStatus(string workingDirectory)
+        private static async Task<string?> RunGitStatusAsync(
+            string workingDirectory,
+            CancellationToken cancellationToken)
         {
             var startInfo = new ProcessStartInfo
             {
@@ -171,70 +196,92 @@ namespace FileView.Services
                         return null;
                     }
 
-                    // Stderr has to be drained on its own. Reading only stdout lets a chatty git
-                    // fill the error pipe buffer and block, while we block waiting for output
-                    // that will never come.
-                    var error = new StringBuilder();
-                    process.ErrorDataReceived += (sender, e) =>
+                    Task<string> outputTask = process.StandardOutput.ReadToEndAsync();
+                    Task<string> errorTask = process.StandardError.ReadToEndAsync();
+                    var exited = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    EventHandler onExited = (sender, e) => exited.TrySetResult(null);
+
+                    process.EnableRaisingEvents = true;
+                    process.Exited += onExited;
+                    if (process.HasExited)
                     {
-                        if (e.Data != null)
+                        exited.TrySetResult(null);
+                    }
+
+                    try
+                    {
+                        using (var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
                         {
-                            lock (error)
+                            Task timeoutTask = Task.Delay(ProcessTimeout, timeoutCts.Token);
+                            Task completed = await Task.WhenAny(exited.Task, timeoutTask);
+
+                            if (!ReferenceEquals(completed, exited.Task))
                             {
-                                error.AppendLine(e.Data);
+                                bool killed = false;
+                                try
+                                {
+                                    process.Kill();
+                                    killed = true;
+                                }
+                                catch (Exception ex)
+                                {
+                                    await ex.LogAsync();
+                                }
+
+                                if (killed)
+                                {
+                                    await exited.Task;
+
+                                    try
+                                    {
+                                        await Task.WhenAll(outputTask, errorTask);
+                                    }
+                                    catch (Exception ex)
+                                    {
+                                        await ex.LogAsync();
+                                    }
+                                }
+
+                                cancellationToken.ThrowIfCancellationRequested();
+                                return null;
                             }
+
+                            timeoutCts.Cancel();
                         }
-                    };
 
-                    process.BeginErrorReadLine();
-
-                    string output = process.StandardOutput.ReadToEnd();
-
-                    if (!process.WaitForExit((int)ProcessTimeout.TotalMilliseconds))
-                    {
-                        try
+                        string output = await outputTask;
+                        string error = await errorTask;
+                        if (process.ExitCode == 0)
                         {
-                            process.Kill();
+                            return output;
                         }
-                        catch (Exception ex)
-                        {
-                            ex.LogError();
-                        }
+
+                        await new InvalidOperationException(
+                            $"git status exited with {process.ExitCode} in '{workingDirectory}'. {error.Trim()}").LogAsync();
 
                         return null;
                     }
-
-                    // The parameterless overload flushes the pending stderr callbacks.
-                    process.WaitForExit();
-
-                    if (process.ExitCode == 0)
+                    finally
                     {
-                        return output;
+                        process.Exited -= onExited;
                     }
-
-                    string message;
-                    lock (error)
-                    {
-                        message = error.ToString().Trim();
-                    }
-
-                    new InvalidOperationException(
-                        $"git status exited with {process.ExitCode} in '{workingDirectory}'. {message}").LogError();
-
-                    return null;
                 }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch (Exception ex)
             {
                 // Git may not be installed or on PATH; colouring is simply unavailable then.
-                ex.LogError();
+                await ex.LogAsync();
                 return null;
             }
         }
 
         private sealed class Repository
         {
-            public Repository(string root, GitStatusMap map, string signature)
+            public Repository(string root, GitStatusMap map, StatusSignature signature)
             {
                 Root = PathHelper.TrimTrailingSeparator(root);
                 Map = map;
@@ -245,8 +292,45 @@ namespace FileView.Services
 
             public GitStatusMap Map { get; }
 
-            /// <summary>The raw git output, used to detect that nothing actually changed.</summary>
-            public string Signature { get; }
+            public StatusSignature Signature { get; }
+        }
+
+        private readonly struct StatusSignature : IEquatable<StatusSignature>
+        {
+            private StatusSignature(int length, int hash1, int hash2)
+            {
+                Length = length;
+                Hash1 = hash1;
+                Hash2 = hash2;
+            }
+
+            private int Length { get; }
+
+            private int Hash1 { get; }
+
+            private int Hash2 { get; }
+
+            public static StatusSignature Create(string value)
+            {
+                unchecked
+                {
+                    int hash1 = 5381;
+                    int hash2 = 52711;
+
+                    foreach (char c in value)
+                    {
+                        hash1 = (hash1 * 33) ^ c;
+                        hash2 = (hash2 * 31) + c;
+                    }
+
+                    return new StatusSignature(value.Length, hash1, hash2);
+                }
+            }
+
+            public bool Equals(StatusSignature other)
+            {
+                return Length == other.Length && Hash1 == other.Hash1 && Hash2 == other.Hash2;
+            }
         }
     }
 }

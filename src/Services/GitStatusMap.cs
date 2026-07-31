@@ -94,28 +94,35 @@ namespace FileView.Services
             var statuses = new Dictionary<string, GitStatus>(StringComparer.OrdinalIgnoreCase);
             var directoryPrefixes = new List<GitStatusMap.DirectoryPrefix>();
 
-            string[] records = output!.Split('\0');
-
-            for (int i = 0; i < records.Length; i++)
+            int recordStart = 0;
+            while (recordStart < output!.Length)
             {
-                string record = records[i];
+                int recordEnd = output.IndexOf('\0', recordStart);
+                if (recordEnd < 0)
+                {
+                    recordEnd = output.Length;
+                }
+
+                int recordLength = recordEnd - recordStart;
+                recordStart = recordEnd + 1;
 
                 // An entry is "XY <path>"; the shortest valid one is two codes, a space, and a
                 // single character of path.
-                if (record.Length < 4)
+                if (recordLength < 4)
                 {
                     continue;
                 }
 
-                char x = record[0];
-                char y = record[1];
-                string path = record.Substring(3);
+                char x = output[recordEnd - recordLength];
+                char y = output[recordEnd - recordLength + 1];
+                string path = output.Substring(recordEnd - recordLength + 3, recordLength - 3);
 
                 // Renames and copies are followed by the original path in its own record, which
                 // must not be parsed as a status entry of its own.
                 if (x == 'R' || x == 'C')
                 {
-                    i++;
+                    int originalEnd = output.IndexOf('\0', recordStart);
+                    recordStart = originalEnd < 0 ? output.Length : originalEnd + 1;
                 }
 
                 GitStatus status = MapStatus(x, y);

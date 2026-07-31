@@ -1,4 +1,5 @@
 ﻿using System.IO;
+using System.Threading;
 using System.Windows.Threading;
 using FileView.Models;
 
@@ -27,6 +28,7 @@ namespace FileView.Services
 
         private FileSystemWatcher? _watcher;
         private DispatcherTimer? _debounceTimer;
+        private CancellationTokenSource? _refreshCts;
         private bool _refreshScheduled;
         private bool _refreshAll;
         private bool _disposed;
@@ -45,7 +47,7 @@ namespace FileView.Services
 
         public void Start()
         {
-            if (_disposed || !Directory.Exists(_root.FullPath))
+            if (_disposed)
             {
                 return;
             }
@@ -244,19 +246,80 @@ namespace FileView.Services
                 _pendingDirs.Clear();
             }
 
+            CancellationTokenSource? previous = _refreshCts;
+            var cts = new CancellationTokenSource();
+            _refreshCts = cts;
+            previous?.Cancel();
+
+            List<FileSystemItem> targets;
             if (refreshAll)
             {
-                _root.RefreshLoadedTree();
+                targets = new List<FileSystemItem> { _root };
+                targets.AddRange(_root.EnumerateLoadedDescendants()
+                    .Where(item => item.IsDirectory && item.ChildrenLoaded));
             }
             else
             {
-                foreach (string dir in dirs)
-                {
-                    _root.FindLoadedDirectory(dir)?.RefreshChildren();
-                }
+                targets = dirs
+                    .Select(dir => _root.FindLoadedDirectory(dir))
+                    .Where(item => item is { ChildrenLoaded: true })
+                    .Distinct()
+                    .Cast<FileSystemItem>()
+                    .ToList();
             }
 
-            Changed?.Invoke(this, EventArgs.Empty);
+#pragma warning disable VSSDK007
+            ThreadHelper.JoinableTaskFactory.RunAsync(() => RefreshAsync(targets, cts)).FireAndForget();
+#pragma warning restore VSSDK007
+        }
+
+        private async Task RefreshAsync(IReadOnlyList<FileSystemItem> targets, CancellationTokenSource cts)
+        {
+            try
+            {
+                RefreshData[] results = await Task.Run(() => targets
+                    .Select(item => new RefreshData(item, DirectoryScanner.Scan(item.FullPath)))
+                    .ToArray(), cts.Token);
+
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cts.Token);
+                foreach (RefreshData result in results)
+                {
+                    result.Item.RefreshChildren(result.Entries);
+                }
+
+                Changed?.Invoke(this, EventArgs.Empty);
+            }
+            catch (OperationCanceledException)
+            {
+                // A newer watcher batch superseded this one.
+            }
+            catch (Exception ex)
+            {
+                await ex.LogAsync();
+            }
+            finally
+            {
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+                if (ReferenceEquals(_refreshCts, cts))
+                {
+                    _refreshCts = null;
+                }
+
+                cts.Dispose();
+            }
+        }
+
+        private sealed class RefreshData
+        {
+            public RefreshData(FileSystemItem item, IReadOnlyList<DirectoryEntry> entries)
+            {
+                Item = item;
+                Entries = entries;
+            }
+
+            public FileSystemItem Item { get; }
+
+            public IReadOnlyList<DirectoryEntry> Entries { get; }
         }
 
         public void Dispose()
@@ -267,6 +330,10 @@ namespace FileView.Services
             }
 
             _disposed = true;
+
+            CancellationTokenSource? refreshCts = _refreshCts;
+            _refreshCts = null;
+            refreshCts?.Cancel();
 
             if (_debounceTimer != null)
             {

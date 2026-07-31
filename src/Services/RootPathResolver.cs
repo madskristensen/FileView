@@ -14,19 +14,22 @@ namespace FileView.Services
 
         public static async Task<string?> ResolveAsync(Community.VisualStudio.Toolkit.Solution? toolkitSolution = null)
         {
-            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+            string? solutionPath = await GetSolutionPathAsync(toolkitSolution);
 
-            string? solutionDirectory = await GetSolutionDirectoryAsync(toolkitSolution);
-            if (string.IsNullOrEmpty(solutionDirectory) || !Directory.Exists(solutionDirectory))
+            return await Task.Run(() =>
             {
-                return null;
-            }
+                string? solutionDirectory = DirectoryFromSolutionPath(solutionPath);
+                if (string.IsNullOrEmpty(solutionDirectory) || !Directory.Exists(solutionDirectory))
+                {
+                    return null;
+                }
 
-            // Nearest git root wins when present; otherwise the solution folder.
-            return FindGitRoot(solutionDirectory!) ?? solutionDirectory;
+                // Nearest git root wins when present; otherwise the solution folder.
+                return FindGitRoot(solutionDirectory!) ?? solutionDirectory;
+            });
         }
 
-        private static async Task<string?> GetSolutionDirectoryAsync(Community.VisualStudio.Toolkit.Solution? toolkitSolution)
+        private static async Task<string?> GetSolutionPathAsync(Community.VisualStudio.Toolkit.Solution? toolkitSolution)
         {
             await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
 
@@ -35,10 +38,9 @@ namespace FileView.Services
             {
                 var dte = ServiceProvider.GlobalProvider.GetService(typeof(DTE)) as DTE;
                 string? dtePath = dte?.Solution?.FullName;
-                string? fromDte = DirectoryFromSolutionPath(dtePath);
-                if (!string.IsNullOrEmpty(fromDte))
+                if (!string.IsNullOrWhiteSpace(dtePath))
                 {
-                    return fromDte;
+                    return dtePath;
                 }
             }
             catch (Exception ex)
@@ -54,20 +56,14 @@ namespace FileView.Services
                     int hr = vsSolution.GetSolutionInfo(out string directory, out string file, out string _);
                     if (hr >= 0)
                     {
-                        string? fromFile = DirectoryFromSolutionPath(file);
-                        if (!string.IsNullOrEmpty(fromFile))
+                        if (!string.IsNullOrWhiteSpace(file))
                         {
-                            return fromFile;
+                            return file;
                         }
 
                         if (!string.IsNullOrWhiteSpace(directory))
                         {
-                            string dir = Path.GetFullPath(directory.TrimEnd(
-                                Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-                            if (Directory.Exists(dir))
-                            {
-                                return dir;
-                            }
+                            return directory;
                         }
                     }
                 }
@@ -81,10 +77,9 @@ namespace FileView.Services
             try
             {
                 Community.VisualStudio.Toolkit.Solution? solution = toolkitSolution ?? await VS.Solutions.GetCurrentSolutionAsync();
-                string? fromToolkit = DirectoryFromSolutionPath(solution?.FullPath);
-                if (!string.IsNullOrEmpty(fromToolkit))
+                if (!string.IsNullOrWhiteSpace(solution?.FullPath))
                 {
-                    return fromToolkit;
+                    return solution!.FullPath;
                 }
             }
             catch (Exception ex)

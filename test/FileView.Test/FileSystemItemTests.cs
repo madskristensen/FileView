@@ -238,6 +238,22 @@ namespace FileView.Test
         }
 
         [TestMethod]
+        public void IsExpanded_WhenSynchronousLoadingIsDisabled_KeepsPlaceholder()
+        {
+            Directory.CreateDirectory(Path.Combine(_tempRoot, "sub"));
+
+            var root = new FileSystemItem(
+                _tempRoot,
+                isDirectory: true,
+                loadChildrenSynchronouslyOnExpand: false);
+
+            root.IsExpanded = true;
+
+            Assert.IsFalse(root.ChildrenLoaded);
+            Assert.AreEqual(1, root.Children.Count);
+        }
+
+        [TestMethod]
         public void EnumerateLoadedDescendants_SkipsPlaceholdersAndUnloadedBranches()
         {
             Directory.CreateDirectory(Path.Combine(_tempRoot, "a", "b"));

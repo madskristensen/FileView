@@ -92,16 +92,26 @@ namespace FileView.ToolWindows
             }
 
             /// <summary>
-            /// Cancels the previous search and returns a token for the new one. Typing quickly
-            /// must abandon in-flight work rather than queue it up.
+            /// Cancels the previous search and returns the source owned by the new search. Typing
+            /// quickly must abandon in-flight work rather than queue it up.
             /// </summary>
-            internal CancellationToken BeginSearch()
+            internal CancellationTokenSource BeginSearch()
             {
                 CancelSearch();
 
                 var cts = new CancellationTokenSource();
                 _searchCts = cts;
-                return cts.Token;
+                return cts;
+            }
+
+            internal void CompleteSearch(CancellationTokenSource cts)
+            {
+                if (ReferenceEquals(_searchCts, cts))
+                {
+                    _searchCts = null;
+                }
+
+                cts.Dispose();
             }
 
             internal void CancelSearch()
@@ -117,7 +127,6 @@ namespace FileView.ToolWindows
                 try
                 {
                     previous.Cancel();
-                    previous.Dispose();
                 }
                 catch (Exception ex)
                 {
@@ -175,26 +184,28 @@ namespace FileView.ToolWindows
                 protected override void OnStartSearch()
                 {
                     ErrorCode = VSConstants.S_OK;
-                    CancellationToken token = _pane.BeginSearch();
+                    CancellationTokenSource cts = _pane.BeginSearch();
+
+#pragma warning disable VSSDK007
+                    ThreadHelper.JoinableTaskFactory.RunAsync(() => SearchAsync(cts)).FireAndForget();
+#pragma warning restore VSSDK007
+                }
+
+                private async Task SearchAsync(CancellationTokenSource cts)
+                {
+                    CancellationToken token = cts.Token;
 
                     try
                     {
+                        await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(token);
+
                         bool matchCase = _pane.MatchCaseOption.Value;
-                        string query = string.Empty;
+                        string query = SearchQuery.SearchString ?? string.Empty;
 
-                        // The file system walk happens inside ApplySearchFilterAsync on a
-                        // background thread; only the tree update runs on the UI thread.
-                        ThreadHelper.JoinableTaskFactory.Run(async () =>
+                        if (_pane.Content is FileViewControl control)
                         {
-                            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(token);
-
-                            query = SearchQuery.SearchString ?? string.Empty;
-
-                            if (_pane.Content is FileViewControl control)
-                            {
-                                await control.ApplySearchFilterAsync(query, matchCase, token);
-                            }
-                        });
+                            await control.ApplySearchFilterAsync(query, matchCase, token);
+                        }
 
                         SearchResults = string.IsNullOrWhiteSpace(query) ? 0u : 1u;
                     }
@@ -204,12 +215,15 @@ namespace FileView.ToolWindows
                     }
                     catch (Exception ex)
                     {
-                        ex.LogError();
+                        await ex.LogAsync();
                         ErrorCode = VSConstants.E_FAIL;
                         SearchResults = 0;
                     }
-
-                    base.OnStartSearch();
+                    finally
+                    {
+                        _pane.CompleteSearch(cts);
+                        base.OnStartSearch();
+                    }
                 }
 
                 protected override void OnStopSearch()

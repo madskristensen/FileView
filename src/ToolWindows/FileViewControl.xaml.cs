@@ -24,6 +24,7 @@ namespace FileView.ToolWindows
         private readonly ObservableCollection<FileSystemItem> _roots = new ObservableCollection<FileSystemItem>();
         private readonly List<string> _additionalAbsoluteRoots = new List<string>();
         private readonly List<FileSystemItem> _selection = new List<FileSystemItem>();
+        private readonly SemaphoreSlim _configWriteGate = new SemaphoreSlim(1, 1);
         private FileSystemItem? _rightClickedNode;
         private FileSystemItem? _editingItem;
         private FileSystemItem? _selectionAnchor;
@@ -31,12 +32,16 @@ namespace FileView.ToolWindows
         private bool _suppressSelectionSync;
         private bool _isCommittingEdit;
         private CancellationTokenSource? _gitStatusCts;
+        private CancellationTokenSource? _rootLoadCts;
+        private readonly Dictionary<FileSystemItem, Task<IReadOnlyList<DirectoryEntry>>> _loadingChildren =
+            new Dictionary<FileSystemItem, Task<IReadOnlyList<DirectoryEntry>>>();
         private Point _dragStartPoint;
         private bool _isDragging;
         private MultiDirectoryWatcher? _watcher;
         private string? _baseRootPath;
         private HashSet<string>? _preSearchExpanded;
         private bool _showAllFiles;
+        private int _configVersion;
 
         public FileViewControl()
         {
@@ -53,6 +58,7 @@ namespace FileView.ToolWindows
             FileTree.DragOver += OnDragOver;
             FileTree.Drop += OnDrop;
             FileTree.KeyDown += OnKeyDown;
+            FileTree.AddHandler(TreeViewItem.ExpandedEvent, new RoutedEventHandler(OnItemExpanded));
 
             UpdateEmptyState();
         }
@@ -81,6 +87,7 @@ namespace FileView.ToolWindows
             }
 
             CancelGitStatusRefresh();
+            CancelRootLoad();
             DisposeWatcher();
         }
 
@@ -131,14 +138,37 @@ namespace FileView.ToolWindows
 
                     await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cts.Token);
 
-                    foreach (FileSystemItem root in _roots)
+                    FileSystemItem[] items = _roots
+                        .SelectMany(root => new[] { root }.Concat(root.EnumerateLoadedDescendants()))
+                        .ToArray();
+
+                    GitStatus[] statuses = await Task.Run(() => items
+                        .Select(item => GitStatusService.Instance.GetStatus(item.FullPath, item.IsDirectory))
+                        .ToArray(), cts.Token);
+
+                    await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cts.Token);
+                    if (!ReferenceEquals(_gitStatusCts, cts))
                     {
-                        root.RefreshGitStatusTree();
+                        return;
+                    }
+
+                    for (int i = 0; i < items.Length; i++)
+                    {
+                        items[i].GitStatus = statuses[i];
                     }
                 }
                 catch (OperationCanceledException)
                 {
                     // Superseded by a newer run.
+                }
+                finally
+                {
+                    if (ReferenceEquals(_gitStatusCts, cts))
+                    {
+                        _gitStatusCts = null;
+                    }
+
+                    cts.Dispose();
                 }
             });
         }
@@ -156,7 +186,6 @@ namespace FileView.ToolWindows
             try
             {
                 previous.Cancel();
-                previous.Dispose();
             }
             catch (Exception ex)
             {
@@ -168,87 +197,135 @@ namespace FileView.ToolWindows
         {
             ThreadHelper.ThrowIfNotOnUIThread();
 
+            CancelRootLoad();
+            DisposeWatcher();
+            _baseRootPath = rootPath;
+            _preSearchExpanded = null;
+            ResetSelection();
+            _roots.Clear();
+            _additionalAbsoluteRoots.Clear();
+            UpdateEmptyState();
+
+            if (string.IsNullOrEmpty(rootPath))
+            {
+                GitStatusService.Instance.Clear();
+                return;
+            }
+
+            var cts = new CancellationTokenSource();
+            _rootLoadCts = cts;
+            RunFireAndForget(() => LoadRootAsync(rootPath!, cts));
+        }
+
+        private async Task LoadRootAsync(string rootPath, CancellationTokenSource cts)
+        {
             try
             {
-                DisposeWatcher();
-                _baseRootPath = rootPath;
-                _preSearchExpanded = null;
-                ResetSelection();
-                _roots.Clear();
-                _additionalAbsoluteRoots.Clear();
-
-                if (string.IsNullOrEmpty(rootPath) || !Directory.Exists(rootPath))
+                string[] paths = await Task.Run(() => ResolveRootPaths(rootPath, cts.Token), cts.Token);
+                RootLoadData[] roots;
+                using (var gate = new SemaphoreSlim(4))
                 {
-                    UpdateEmptyState();
+                    roots = await Task.WhenAll(paths.Select(
+                        (path, index) => ScanRootAsync(path, index != 0, gate, cts.Token)));
+                }
+
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cts.Token);
+                if (!ReferenceEquals(_rootLoadCts, cts))
+                {
                     return;
                 }
 
-                // Primary root is always the solution/git folder.
-                // .folders.json is optional and only adds extra roots when present.
-                var primary = CreateRootItem(rootPath!, isAdditionalRoot: false);
-                primary.EnsureChildrenLoaded();
-                primary.IsExpanded = true;
-                _roots.Add(primary);
+                foreach (RootLoadData root in roots)
+                {
+                    var item = CreateRootItem(root.Path, root.IsAdditionalRoot);
+                    item.EnsureChildrenLoaded(root.Entries);
+                    item.IsExpanded = true;
+                    _roots.Add(item);
 
-                LoadAdditionalRoots(rootPath!);
+                    if (root.IsAdditionalRoot)
+                    {
+                        _additionalAbsoluteRoots.Add(root.Path);
+                    }
+                }
 
                 _watcher = new MultiDirectoryWatcher(Dispatcher);
                 _watcher.Changed += OnWatchedFilesChanged;
                 _watcher.Reset(_roots);
+                UpdateEmptyState();
+                QueueGitStatusRefresh();
+            }
+            catch (OperationCanceledException)
+            {
+                // Superseded by a newer root load.
             }
             catch (Exception ex)
             {
-                ex.LogError();
-                _roots.Clear();
+                await ex.LogAsync();
             }
+            finally
+            {
+                if (ReferenceEquals(_rootLoadCts, cts))
+                {
+                    _rootLoadCts = null;
+                }
 
-            UpdateEmptyState();
-            QueueGitStatusRefresh();
+                cts.Dispose();
+            }
         }
 
-        /// <summary>
-        /// Adds the extra roots from .folders.json. Each entry is isolated so a single malformed
-        /// path cannot prevent the primary root from loading.
-        /// </summary>
-        private void LoadAdditionalRoots(string rootPath)
+        private static async Task<RootLoadData> ScanRootAsync(
+            string path,
+            bool isAdditionalRoot,
+            SemaphoreSlim gate,
+            CancellationToken cancellationToken)
         {
-            ThreadHelper.ThrowIfNotOnUIThread();
+            await gate.WaitAsync(cancellationToken);
+            try
+            {
+                return await Task.Run(
+                    () => new RootLoadData(path, isAdditionalRoot, DirectoryScanner.Scan(path)),
+                    cancellationToken);
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }
+
+        private static string[] ResolveRootPaths(string rootPath, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!Directory.Exists(rootPath))
+            {
+                return Array.Empty<string>();
+            }
+
+            var paths = new List<string> { rootPath };
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { rootPath };
 
             foreach (string stored in FoldersConfig.LoadRelativePaths(rootPath))
             {
-                try
+                cancellationToken.ThrowIfCancellationRequested();
+                string? absolute = FoldersConfig.ToAbsolutePath(rootPath, stored);
+                if (absolute != null && Directory.Exists(absolute) && seen.Add(absolute))
                 {
-                    string? absolute = FoldersConfig.ToAbsolutePath(rootPath, stored);
-                    if (absolute is null || !Directory.Exists(absolute))
-                    {
-                        continue;
-                    }
-
-                    if (string.Equals(absolute, rootPath, StringComparison.OrdinalIgnoreCase))
-                    {
-                        continue;
-                    }
-
-                    if (_additionalAbsoluteRoots.Any(p => string.Equals(p, absolute, StringComparison.OrdinalIgnoreCase)))
-                    {
-                        continue;
-                    }
-
-                    _additionalAbsoluteRoots.Add(absolute);
-                    var extra = CreateRootItem(absolute, isAdditionalRoot: true);
-                    extra.EnsureChildrenLoaded();
-                    extra.IsExpanded = true;
-                    _roots.Add(extra);
-                }
-                catch (Exception ex)
-                {
-                    ex.LogError();
+                    paths.Add(absolute);
                 }
             }
+
+            return paths.ToArray();
+        }
+
+        private void CancelRootLoad()
+        {
+            CancellationTokenSource? previous = _rootLoadCts;
+            _rootLoadCts = null;
+            previous?.Cancel();
         }
 
         internal void Clear()
         {
+            CancelRootLoad();
             DisposeWatcher();
             ResetSelection();
             _roots.Clear();
@@ -506,35 +583,38 @@ namespace FileView.ToolWindows
             ThreadHelper.ThrowIfNotOnUIThread();
 
             FileSystemItem? folder = TargetFolder;
-            if (folder is null)
+            if (folder is not null)
             {
-                return;
+                RunFireAndForget(() => CreateNewItemAsync(folder, isDirectory));
             }
+        }
 
+        private async Task CreateNewItemAsync(FileSystemItem folder, bool isDirectory)
+        {
             try
             {
-                folder.EnsureChildrenLoaded();
+                await EnsureChildrenLoadedAsync(folder, CancellationToken.None);
                 folder.IsExpanded = true;
 
-                string path = PathHelper.GetUniqueNewPath(folder.FullPath, isDirectory ? "NewFolder" : "NewFile.txt");
-                string name = PathHelper.GetLeafName(path);
-
-                if (isDirectory)
+                string path = await Task.Run(() =>
                 {
-                    FileOperations.CreateFolder(folder.FullPath, name);
-                }
-                else
-                {
-                    FileOperations.CreateFile(folder.FullPath, name);
-                }
+                    string candidate = PathHelper.GetUniqueNewPath(
+                        folder.FullPath,
+                        isDirectory ? "NewFolder" : "NewFile.txt");
+                    string name = PathHelper.GetLeafName(candidate);
 
-                folder.RefreshChildren();
+                    return isDirectory
+                        ? FileOperations.CreateFolder(folder.FullPath, name)
+                        : FileOperations.CreateFile(folder.FullPath, name);
+                });
+
+                await RefreshChildrenAsync(folder, CancellationToken.None);
                 BeginEdit(FindChild(folder, path));
             }
             catch (Exception ex)
             {
-                ex.LogError();
-                VS.MessageBox.ShowError("File View", ex.Message);
+                await ex.LogAsync();
+                await VS.MessageBox.ShowErrorAsync("File View", ex.Message);
             }
         }
 
@@ -574,7 +654,6 @@ namespace FileView.ToolWindows
                 return;
             }
 
-            folder.EnsureChildrenLoaded();
             folder.IsExpanded = true;
 
             var sourceDirectories = paths
@@ -583,15 +662,18 @@ namespace FileView.ToolWindows
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
-            TransferItems(paths, folder, copy: !isMove);
-
-            if (isMove)
+            RunFireAndForget(async () =>
             {
-                foreach (string? directory in sourceDirectories)
+                await TransferItemsAsync(paths, folder, copy: !isMove);
+
+                if (isMove)
                 {
-                    RefreshDirectory(directory);
+                    foreach (string? directory in sourceDirectories)
+                    {
+                        await RefreshDirectoryAsync(directory);
+                    }
                 }
-            }
+            });
         }
 
         /// <summary>
@@ -606,7 +688,7 @@ namespace FileView.ToolWindows
                 .ToList();
         }
 
-        private void RefreshDirectory(string? directory)
+        private async Task RefreshDirectoryAsync(string? directory)
         {
             if (string.IsNullOrEmpty(directory))
             {
@@ -615,8 +697,27 @@ namespace FileView.ToolWindows
 
             foreach (FileSystemItem root in _roots)
             {
-                root.FindLoadedDirectory(directory!)?.RefreshChildren();
+                if (root.FindLoadedDirectory(directory!) is FileSystemItem item)
+                {
+                    await RefreshChildrenAsync(item, CancellationToken.None);
+                }
             }
+        }
+
+        private async Task RefreshChildrenAsync(FileSystemItem item, CancellationToken cancellationToken)
+        {
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
+            if (!item.ChildrenLoaded)
+            {
+                return;
+            }
+
+            IReadOnlyList<DirectoryEntry> entries = await Task.Run(
+                () => DirectoryScanner.Scan(item.FullPath),
+                cancellationToken);
+
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
+            item.RefreshChildren(entries);
         }
 
         private static FileSystemItem? FindChild(FileSystemItem parent, string fullPath)
@@ -692,7 +793,10 @@ namespace FileView.ToolWindows
 
                 await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
 
-                parent?.RefreshChildren();
+                if (parent is not null)
+                {
+                    await RefreshChildrenAsync(parent, CancellationToken.None);
+                }
 
                 if (renamed is not null && parent is not null && FindChild(parent, renamed) is FileSystemItem moved)
                 {
@@ -809,7 +913,7 @@ namespace FileView.ToolWindows
 
             foreach (FileSystemItem root in _roots)
             {
-                ApplyFilter(root, visiblePaths, expandPaths, isRoot: true);
+                await ApplyFilterAsync(root, visiblePaths, expandPaths, isRoot: true, cancellationToken);
             }
         }
 
@@ -867,17 +971,18 @@ namespace FileView.ToolWindows
                 node.IsExpanded = expandedBeforeSearch.Contains(node.FullPath);
             }
 
-            foreach (FileSystemItem child in new List<FileSystemItem>(node.Children))
+            foreach (FileSystemItem child in node.Children)
             {
                 RestoreNode(child, expandedBeforeSearch);
             }
         }
 
-        private static void ApplyFilter(
+        private async Task ApplyFilterAsync(
             FileSystemItem node,
             HashSet<string> visiblePaths,
             HashSet<string> expandPaths,
-            bool isRoot)
+            bool isRoot,
+            CancellationToken cancellationToken)
         {
             bool onMatchPath = isRoot || visiblePaths.Contains(node.FullPath);
             node.IsVisible = onMatchPath;
@@ -900,11 +1005,11 @@ namespace FileView.ToolWindows
                 return;
             }
 
-            node.EnsureChildrenLoaded();
+            await EnsureChildrenLoadedAsync(node, cancellationToken);
 
-            foreach (FileSystemItem child in new List<FileSystemItem>(node.Children))
+            foreach (FileSystemItem child in node.Children.ToList())
             {
-                ApplyFilter(child, visiblePaths, expandPaths, isRoot: false);
+                await ApplyFilterAsync(child, visiblePaths, expandPaths, isRoot: false, cancellationToken);
             }
 
             if (!isRoot)
@@ -916,29 +1021,42 @@ namespace FileView.ToolWindows
         private void AddAdditionalRoot(string folderPath)
         {
             ThreadHelper.ThrowIfNotOnUIThread();
+            RunFireAndForget(() => AddAdditionalRootAsync(folderPath));
+        }
 
-            string absolute = Path.GetFullPath(folderPath);
-            if (!Directory.Exists(absolute))
+        private async Task AddAdditionalRootAsync(string folderPath)
+        {
+            string? absolute = await Task.Run(() =>
             {
-                VS.MessageBox.ShowError("File View", "Folder does not exist.");
+                string fullPath = Path.GetFullPath(folderPath);
+                return Directory.Exists(fullPath) ? fullPath : null;
+            });
+
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+            if (absolute is null)
+            {
+                await VS.MessageBox.ShowErrorAsync("File View", "Folder does not exist.");
                 return;
             }
 
             if (string.Equals(absolute, _baseRootPath, StringComparison.OrdinalIgnoreCase))
             {
-                VS.MessageBox.Show("File View", "That folder is already the primary root.");
+                await VS.MessageBox.ShowAsync("File View", "That folder is already the primary root.");
                 return;
             }
 
             if (_additionalAbsoluteRoots.Any(p => string.Equals(p, absolute, StringComparison.OrdinalIgnoreCase)))
             {
-                VS.MessageBox.Show("File View", "That folder is already in File View.");
+                await VS.MessageBox.ShowAsync("File View", "That folder is already in File View.");
                 return;
             }
 
+            IReadOnlyList<DirectoryEntry> entries = await Task.Run(() => DirectoryScanner.Scan(absolute));
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+
             _additionalAbsoluteRoots.Add(absolute);
             var item = CreateRootItem(absolute, isAdditionalRoot: true);
-            item.EnsureChildrenLoaded();
+            item.EnsureChildrenLoaded(entries);
             item.IsExpanded = true;
             _roots.Add(item);
             PersistAdditionalRoots();
@@ -953,11 +1071,31 @@ namespace FileView.ToolWindows
                 return;
             }
 
-            var stored = _additionalAbsoluteRoots
-                .Select(abs => FoldersConfig.ToStoragePath(_baseRootPath!, abs))
-                .ToList();
+            string baseRootPath = _baseRootPath!;
+            string[] roots = _additionalAbsoluteRoots.ToArray();
+            int version = ++_configVersion;
 
-            FoldersConfig.SaveRelativePaths(_baseRootPath!, stored);
+            RunFireAndForget(async () =>
+            {
+                await _configWriteGate.WaitAsync();
+                try
+                {
+                    if (version != _configVersion)
+                    {
+                        return;
+                    }
+
+                    await Task.Run(() =>
+                    {
+                        var stored = roots.Select(abs => FoldersConfig.ToStoragePath(baseRootPath, abs)).ToList();
+                        FoldersConfig.SaveRelativePaths(baseRootPath, stored);
+                    });
+                }
+                finally
+                {
+                    _configWriteGate.Release();
+                }
+            });
         }
 
         private FileSystemItem CreateRootItem(string path, bool isAdditionalRoot)
@@ -970,7 +1108,8 @@ namespace FileView.ToolWindows
                 parent: null,
                 isAdditionalRoot: isAdditionalRoot,
                 iconResolver: IconProvider.Instance,
-                gitStatusResolver: GitStatusService.Instance);
+                gitStatusResolver: GitStatusService.Instance,
+                loadChildrenSynchronouslyOnExpand: false);
 
             item.SetShowIgnoredFiles(_showAllFiles);
             item.Icon = isAdditionalRoot
@@ -983,11 +1122,68 @@ namespace FileView.ToolWindows
             return item;
         }
 
+        private void OnItemExpanded(object sender, RoutedEventArgs e)
+        {
+            if (e.OriginalSource is TreeViewItem { DataContext: FileSystemItem item })
+            {
+                RunFireAndForget(() => EnsureChildrenLoadedAsync(item, CancellationToken.None));
+            }
+        }
+
+        private async Task EnsureChildrenLoadedAsync(FileSystemItem item, CancellationToken cancellationToken)
+        {
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
+            if (item.ChildrenLoaded)
+            {
+                return;
+            }
+
+            if (!_loadingChildren.TryGetValue(item, out Task<IReadOnlyList<DirectoryEntry>>? scanTask))
+            {
+                scanTask = Task.Run(() => DirectoryScanner.Scan(item.FullPath));
+                _loadingChildren.Add(item, scanTask);
+            }
+
+            try
+            {
+                IReadOnlyList<DirectoryEntry> entries = await scanTask;
+                cancellationToken.ThrowIfCancellationRequested();
+
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
+                item.EnsureChildrenLoaded(entries);
+            }
+            finally
+            {
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+                if (_loadingChildren.TryGetValue(item, out Task<IReadOnlyList<DirectoryEntry>>? current)
+                    && ReferenceEquals(current, scanTask))
+                {
+                    _loadingChildren.Remove(item);
+                }
+            }
+        }
+
         private void UpdateEmptyState()
         {
             bool empty = _roots.Count == 0;
             EmptyMessage.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
             FileTree.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        private sealed class RootLoadData
+        {
+            public RootLoadData(string path, bool isAdditionalRoot, IReadOnlyList<DirectoryEntry> entries)
+            {
+                Path = path;
+                IsAdditionalRoot = isAdditionalRoot;
+                Entries = entries;
+            }
+
+            public string Path { get; }
+
+            public bool IsAdditionalRoot { get; }
+
+            public IReadOnlyList<DirectoryEntry> Entries { get; }
         }
 
         private void DisposeWatcher()
@@ -1113,7 +1309,17 @@ namespace FileView.ToolWindows
 
             if (deletable.Count > 0)
             {
-                RunFireAndForget(() => FileOperations.DeleteAsync(deletable));
+                List<FileSystemItem> parents = deletable.Select(item => item.Parent!).Distinct().ToList();
+                RunFireAndForget(async () =>
+                {
+                    if (await FileOperations.DeleteAsync(deletable))
+                    {
+                        foreach (FileSystemItem parent in parents)
+                        {
+                            await RefreshChildrenAsync(parent, CancellationToken.None);
+                        }
+                    }
+                });
             }
         }
 
@@ -1415,19 +1621,21 @@ namespace FileView.ToolWindows
             bool copy = (e.KeyStates & DragDropKeyStates.ControlKey) == DragDropKeyStates.ControlKey
                         || (e.AllowedEffects & System.Windows.DragDropEffects.Move) == 0;
 
-            TransferItems(paths, target, copy);
+            List<FileSystemItem> sourceParents = !copy
+                && e.Data.GetDataPresent("FileViewItems")
+                && e.Data.GetData("FileViewItems") is List<FileSystemItem> sourceItems
+                    ? sourceItems.Where(i => i.Parent is not null).Select(i => i.Parent!).Distinct().ToList()
+                    : new List<FileSystemItem>();
 
-            if (!copy && e.Data.GetDataPresent("FileViewItems")
-                && e.Data.GetData("FileViewItems") is List<FileSystemItem> sourceItems)
+            RunFireAndForget(async () =>
             {
-                foreach (FileSystemItem parent in sourceItems
-                             .Where(i => i.Parent is not null)
-                             .Select(i => i.Parent!)
-                             .Distinct())
+                await TransferItemsAsync(paths, target, copy);
+
+                foreach (FileSystemItem parent in sourceParents)
                 {
-                    parent.RefreshChildren();
+                    await RefreshChildrenAsync(parent, CancellationToken.None);
                 }
-            }
+            });
 
             e.Handled = true;
         }
@@ -1436,51 +1644,62 @@ namespace FileView.ToolWindows
         /// Moves or copies <paramref name="paths"/> into <paramref name="target"/>. Shared by
         /// drag and drop and by paste so both honour the same guards.
         /// </summary>
-        private static void TransferItems(IEnumerable<string> paths, FileSystemItem target, bool copy)
+        private async Task TransferItemsAsync(IEnumerable<string> paths, FileSystemItem target, bool copy)
         {
-            ThreadHelper.ThrowIfNotOnUIThread();
+            string[] sourcePaths = paths.ToArray();
+            await EnsureChildrenLoadedAsync(target, CancellationToken.None);
 
-            target.EnsureChildrenLoaded();
-
-            foreach (string path in paths)
+            List<Exception> errors = await Task.Run(() =>
             {
-                try
+                var failures = new List<Exception>();
+
+                foreach (string path in sourcePaths)
                 {
-                    if (string.IsNullOrWhiteSpace(path) || (!File.Exists(path) && !Directory.Exists(path)))
+                    try
                     {
-                        continue;
-                    }
+                        if (string.IsNullOrWhiteSpace(path) || (!File.Exists(path) && !Directory.Exists(path)))
+                        {
+                            continue;
+                        }
 
-                    if (PathHelper.IsDescendantOrSelf(path, target.FullPath))
-                    {
-                        continue;
-                    }
+                        if (PathHelper.IsDescendantOrSelf(path, target.FullPath))
+                        {
+                            continue;
+                        }
 
-                    if (!copy && string.Equals(
-                            Path.GetDirectoryName(PathHelper.TrimTrailingSeparator(path)),
-                            target.FullPath,
-                            StringComparison.OrdinalIgnoreCase))
-                    {
-                        continue;
-                    }
+                        if (!copy && string.Equals(
+                                Path.GetDirectoryName(PathHelper.TrimTrailingSeparator(path)),
+                                target.FullPath,
+                                StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
 
-                    if (copy)
-                    {
-                        FileOperations.Copy(path, target.FullPath);
+                        if (copy)
+                        {
+                            FileOperations.Copy(path, target.FullPath);
+                        }
+                        else
+                        {
+                            FileOperations.Move(path, target.FullPath);
+                        }
                     }
-                    else
+                    catch (Exception ex)
                     {
-                        FileOperations.Move(path, target.FullPath);
+                        failures.Add(ex);
                     }
                 }
-                catch (Exception ex)
-                {
-                    ex.LogError();
-                    VS.MessageBox.ShowError("File View", ex.Message);
-                }
+
+                return failures;
+            });
+
+            await RefreshChildrenAsync(target, CancellationToken.None);
+
+            foreach (Exception ex in errors)
+            {
+                await ex.LogAsync();
+                await VS.MessageBox.ShowErrorAsync("File View", ex.Message);
             }
-
-            target.RefreshChildren();
         }
 
         private static bool HasDroppableFiles(System.Windows.IDataObject data)
@@ -1600,10 +1819,7 @@ namespace FileView.ToolWindows
                         ex.LogError();
                     }
 
-                    if (File.Exists(path) || Directory.Exists(path))
-                    {
-                        results.Add(path);
-                    }
+                    results.Add(path);
                 }
             }
             catch (Exception ex)

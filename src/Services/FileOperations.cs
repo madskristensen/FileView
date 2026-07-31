@@ -77,12 +77,14 @@ namespace FileView.Services
             });
         }
 
-        public static void OpenInVSCode(FileSystemItem item)
+        public static async Task OpenInVSCodeAsync(FileSystemItem item)
         {
-            string? codePath = FindVSCode();
+            string? codePath = await Task.Run(FindVSCode);
             if (codePath is null)
             {
-                VS.MessageBox.ShowError("File View", "Could not find VS Code on PATH or in common install locations.");
+                await VS.MessageBox.ShowErrorAsync(
+                    "File View",
+                    "Could not find VS Code on PATH or in common install locations.");
                 return;
             }
 
@@ -204,14 +206,8 @@ namespace FileView.Services
                     await CloseOpenDocumentsAsync(item.FullPath);
                 }
 
-                SendToRecycleBin(deletable.Select(i => i.FullPath).ToList());
-
-                foreach (FileSystemItem parent in deletable
-                             .Select(i => i.Parent!)
-                             .Distinct())
-                {
-                    parent.RefreshChildren();
-                }
+                string[] paths = deletable.Select(i => i.FullPath).ToArray();
+                await Task.Run(() => SendToRecycleBin(paths));
 
                 return true;
             }
@@ -280,7 +276,9 @@ namespace FileView.Services
             // to ignore it.
             bool caseOnlyRename = string.Equals(path, destination, StringComparison.OrdinalIgnoreCase);
 
-            if (!caseOnlyRename && (File.Exists(destination) || Directory.Exists(destination)))
+            bool destinationExists = await Task.Run(
+                () => File.Exists(destination) || Directory.Exists(destination));
+            if (!caseOnlyRename && destinationExists)
             {
                 await VS.MessageBox.ShowErrorAsync("File View", "'" + newName + "' already exists in this folder.");
                 return null;
@@ -290,16 +288,19 @@ namespace FileView.Services
             {
                 bool wasOpen = await CloseOpenDocumentsAsync(path);
 
-                if (Directory.Exists(path))
+                bool destinationIsFile = await Task.Run(() =>
                 {
-                    Directory.Move(path, destination);
-                }
-                else
-                {
-                    File.Move(path, destination);
-                }
+                    if (Directory.Exists(path))
+                    {
+                        Directory.Move(path, destination);
+                        return false;
+                    }
 
-                if (wasOpen && File.Exists(destination))
+                    File.Move(path, destination);
+                    return true;
+                });
+
+                if (wasOpen && destinationIsFile)
                 {
                     await VS.Documents.OpenAsync(destination);
                 }
