@@ -36,6 +36,7 @@ namespace FileView.ToolWindows
         private MultiDirectoryWatcher? _watcher;
         private string? _baseRootPath;
         private HashSet<string>? _preSearchExpanded;
+        private bool _showAllFiles;
 
         public FileViewControl()
         {
@@ -277,6 +278,25 @@ namespace FileView.ToolWindows
         }
 
         internal bool HasItems => _roots.Count > 0;
+
+        internal bool ShowAllFiles => _showAllFiles;
+
+        internal void ToggleShowAllFiles()
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+
+            _showAllFiles = !_showAllFiles;
+
+            foreach (FileSystemItem root in _roots)
+            {
+                root.SetShowIgnoredFiles(_showAllFiles);
+            }
+
+            if (!_showAllFiles && _selection.Any(item => !item.IsVisible))
+            {
+                ResetSelection();
+            }
+        }
 
         /// <summary>
         /// Collapses every loaded folder while keeping the root nodes expanded.
@@ -940,7 +960,7 @@ namespace FileView.ToolWindows
             FoldersConfig.SaveRelativePaths(_baseRootPath!, stored);
         }
 
-        private static FileSystemItem CreateRootItem(string path, bool isAdditionalRoot)
+        private FileSystemItem CreateRootItem(string path, bool isAdditionalRoot)
         {
             ThreadHelper.ThrowIfNotOnUIThread();
 
@@ -952,6 +972,7 @@ namespace FileView.ToolWindows
                 iconResolver: IconProvider.Instance,
                 gitStatusResolver: GitStatusService.Instance);
 
+            item.SetShowIgnoredFiles(_showAllFiles);
             item.Icon = isAdditionalRoot
                 ? KnownMonikers.FolderOpened
                 : IconProvider.Instance.GetIcon(path, item.Name, isDirectory: true);

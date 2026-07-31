@@ -115,7 +115,16 @@
         </Strings>
       </Button>
 
-      <Button guid="FileView" id="CollapseAllCommand" priority="0x0300" type="Button">
+      <Button guid="FileView" id="ShowAllFilesCommand" priority="0x0300" type="Button">
+        <Parent guid="FileView" id="ToolbarGroup" />
+        <Icon guid="ImageCatalogGuid" id="ShowAllFiles" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <Strings>
+          <ButtonText>Show All Files</ButtonText>
+        </Strings>
+      </Button>
+
+      <Button guid="FileView" id="CollapseAllCommand" priority="0x0400" type="Button">
         <Parent guid="FileView" id="ToolbarGroup" />
         <Icon guid="ImageCatalogGuid" id="CollapseAll" />
         <CommandFlag>IconIsMoniker</CommandFlag>
@@ -351,6 +360,7 @@
       <IDSymbol name="CutCommand" value="0x010E" />
       <IDSymbol name="CopyCommand" value="0x010F" />
       <IDSymbol name="PasteCommand" value="0x0110" />
+      <IDSymbol name="ShowAllFilesCommand" value="0x0111" />
     </GuidSymbol>
   </Symbols>
 </CommandTable>

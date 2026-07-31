@@ -63,5 +63,6 @@ namespace FileView
         public const int CutCommand = 0x010E;
         public const int CopyCommand = 0x010F;
         public const int PasteCommand = 0x0110;
+        public const int ShowAllFilesCommand = 0x0111;
     }
 }

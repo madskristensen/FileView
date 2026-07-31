@@ -16,7 +16,8 @@ namespace FileView.Models
         private bool _isSelected;
         private bool _isMultiSelected;
         private bool _isEditing;
-        private bool _isVisible = true;
+        private bool _isSearchVisible = true;
+        private bool _showIgnoredFiles;
         private bool _childrenLoaded;
         private ImageMoniker _icon;
         private GitStatus _gitStatus;
@@ -80,7 +81,14 @@ namespace FileView.Models
         public GitStatus GitStatus
         {
             get => _gitStatus;
-            set => SetProperty(ref _gitStatus, value);
+            set
+            {
+                bool wasVisible = IsVisible;
+                if (SetProperty(ref _gitStatus, value) && wasVisible != IsVisible)
+                {
+                    OnPropertyChanged(nameof(IsVisible));
+                }
+            }
         }
 
         public bool IsExpanded
@@ -128,12 +136,45 @@ namespace FileView.Models
 
         public bool IsVisible
         {
-            get => _isVisible;
-            set => SetProperty(ref _isVisible, value);
+            get => _isSearchVisible && (IsRoot || _showIgnoredFiles || _gitStatus != GitStatus.Ignored);
+            set
+            {
+                if (_isSearchVisible == value)
+                {
+                    return;
+                }
+
+                bool wasVisible = IsVisible;
+                _isSearchVisible = value;
+
+                if (wasVisible != IsVisible)
+                {
+                    OnPropertyChanged(nameof(IsVisible));
+                }
+            }
         }
 
         public bool ChildrenLoaded => _childrenLoaded;
         public ObservableCollection<FileSystemItem> Children => _children;
+
+        public void SetShowIgnoredFiles(bool showIgnoredFiles)
+        {
+            bool wasVisible = IsVisible;
+            _showIgnoredFiles = showIgnoredFiles;
+
+            if (wasVisible != IsVisible)
+            {
+                OnPropertyChanged(nameof(IsVisible));
+            }
+
+            foreach (FileSystemItem child in _children)
+            {
+                if (!ReferenceEquals(child, DummyChild))
+                {
+                    child.SetShowIgnoredFiles(showIgnoredFiles);
+                }
+            }
+        }
 
         public int ContextMenuId
         {
@@ -377,6 +418,8 @@ namespace FileView.Models
                 isAdditionalRoot: false,
                 iconResolver: _iconResolver,
                 gitStatusResolver: _gitStatusResolver);
+
+            item.SetShowIgnoredFiles(_showIgnoredFiles);
 
             if (_iconResolver != null)
             {

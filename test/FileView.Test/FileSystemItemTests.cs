@@ -2,7 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using FileView;
 using FileView.Models;
+using FileView.Services;
+using Microsoft.VisualStudio.Imaging.Interop;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace FileView.Test
@@ -381,6 +384,233 @@ namespace FileView.Test
             root.IsVisible = false;
 
             CollectionAssert.AreEqual(new[] { nameof(FileSystemItem.IsVisible) }, changed);
+        }
+
+        [TestMethod]
+        public void IgnoredItem_IsHiddenUntilShowIgnoredFilesIsEnabled()
+        {
+            FileSystemItem parent = CreateRoot();
+            var item = new FileSystemItem(Path.Combine(_tempRoot, "ignored.txt"), isDirectory: false, parent)
+            {
+                GitStatus = GitStatus.Ignored
+            };
+
+            Assert.IsFalse(item.IsVisible);
+
+            item.SetShowIgnoredFiles(true);
+
+            Assert.IsTrue(item.IsVisible);
+        }
+
+        [TestMethod]
+        public void ShowIgnoredFiles_DoesNotOverrideSearchVisibility()
+        {
+            FileSystemItem parent = CreateRoot();
+            var item = new FileSystemItem(Path.Combine(_tempRoot, "ignored.txt"), isDirectory: false, parent)
+            {
+                GitStatus = GitStatus.Ignored,
+                IsVisible = false
+            };
+
+            item.SetShowIgnoredFiles(true);
+
+            Assert.IsFalse(item.IsVisible);
+        }
+
+        [TestMethod]
+        public void IgnoredRoot_RemainsVisible()
+        {
+            FileSystemItem root = CreateRoot();
+
+            root.GitStatus = GitStatus.Ignored;
+
+            Assert.IsTrue(root.IsVisible);
+        }
+
+        [TestMethod]
+        public void ShowIgnoredFiles_IsInheritedByChildrenLoadedLater()
+        {
+            File.WriteAllText(Path.Combine(_tempRoot, "ignored.txt"), "x");
+
+            var status = new FakeGitStatusResolver { Status = GitStatus.Ignored };
+            var root = new FileSystemItem(_tempRoot, isDirectory: true, gitStatusResolver: status);
+            root.SetShowIgnoredFiles(true);
+            root.EnsureChildrenLoaded();
+
+            Assert.IsTrue(root.Children.Single().IsVisible);
+        }
+
+        [TestMethod]
+        public void ContextMenuId_DependsOnTheKindOfNode()
+        {
+            Directory.CreateDirectory(Path.Combine(_tempRoot, "sub"));
+            File.WriteAllText(Path.Combine(_tempRoot, "a.txt"), "x");
+
+            FileSystemItem root = CreateRoot();
+            root.EnsureChildrenLoaded();
+
+            var additionalRoot = new FileSystemItem(_tempRoot, isDirectory: true, isAdditionalRoot: true);
+
+            Assert.AreEqual(PackageIds.FolderContextMenu, root.Children.Single(c => c.IsDirectory).ContextMenuId);
+            Assert.AreEqual(PackageIds.FileContextMenu, root.Children.Single(c => !c.IsDirectory).ContextMenuId);
+            Assert.AreEqual(PackageIds.AdditionalRootContextMenu, additionalRoot.ContextMenuId);
+        }
+
+        [TestMethod]
+        public void RefreshLoadedTree_RefreshesEveryMaterializedDirectory()
+        {
+            Directory.CreateDirectory(Path.Combine(_tempRoot, "a", "b"));
+
+            FileSystemItem root = CreateRoot();
+            root.EnsureChildrenLoaded();
+            FileSystemItem a = root.Children.Single();
+            a.EnsureChildrenLoaded();
+
+            File.WriteAllText(Path.Combine(_tempRoot, "a", "b", "deep.txt"), "x");
+            File.WriteAllText(Path.Combine(_tempRoot, "a", "added.txt"), "x");
+
+            root.RefreshLoadedTree();
+
+            CollectionAssert.AreEqual(new[] { "b", "added.txt" }, NamesOf(a));
+
+            FileSystemItem b = a.Children.Single(c => c.Name == "b");
+            Assert.IsFalse(b.ChildrenLoaded, "An unexpanded folder must stay unmaterialized.");
+            Assert.AreEqual(1, b.Children.Count, "Its placeholder must survive the refresh.");
+        }
+
+        [TestMethod]
+        public void RefreshLoadedTree_UnloadedDirectory_IsLeftAlone()
+        {
+            Directory.CreateDirectory(Path.Combine(_tempRoot, "sub"));
+
+            FileSystemItem root = CreateRoot();
+            root.RefreshLoadedTree();
+
+            Assert.IsFalse(root.ChildrenLoaded);
+            Assert.AreEqual(1, root.Children.Count);
+        }
+
+        [TestMethod]
+        public void Children_AreCreatedWithTheIconFromTheResolver()
+        {
+            Directory.CreateDirectory(Path.Combine(_tempRoot, "sub"));
+            File.WriteAllText(Path.Combine(_tempRoot, "a.txt"), "x");
+
+            var icons = new FakeIconResolver();
+            var root = new FileSystemItem(_tempRoot, isDirectory: true, iconResolver: icons);
+            root.EnsureChildrenLoaded();
+
+            Assert.AreEqual(FakeIconResolver.FolderIcon, root.Children.Single(c => c.IsDirectory).Icon.Id);
+            Assert.AreEqual(FakeIconResolver.FileIcon, root.Children.Single(c => !c.IsDirectory).Icon.Id);
+            CollectionAssert.AreEquivalent(new[] { "sub", "a.txt" }, icons.RequestedNames);
+        }
+
+        [TestMethod]
+        public void Children_AreCreatedWithTheStatusFromTheResolver()
+        {
+            File.WriteAllText(Path.Combine(_tempRoot, "a.txt"), "x");
+
+            var status = new FakeGitStatusResolver { Status = GitStatus.Modified };
+            var root = new FileSystemItem(_tempRoot, isDirectory: true, gitStatusResolver: status);
+            root.EnsureChildrenLoaded();
+
+            Assert.AreEqual(GitStatus.Modified, root.Children.Single().GitStatus);
+        }
+
+        [TestMethod]
+        public void Resolvers_ArePassedDownToGrandchildren()
+        {
+            Directory.CreateDirectory(Path.Combine(_tempRoot, "a", "b"));
+
+            var icons = new FakeIconResolver();
+            var status = new FakeGitStatusResolver { Status = GitStatus.Untracked };
+            var root = new FileSystemItem(_tempRoot, isDirectory: true, iconResolver: icons, gitStatusResolver: status);
+            root.EnsureChildrenLoaded();
+
+            FileSystemItem a = root.Children.Single();
+            a.EnsureChildrenLoaded();
+            FileSystemItem b = a.Children.Single();
+
+            Assert.AreEqual(FakeIconResolver.FolderIcon, b.Icon.Id);
+            Assert.AreEqual(GitStatus.Untracked, b.GitStatus);
+        }
+
+        [TestMethod]
+        public void RefreshChildren_NewEntry_GetsAnIconAndAStatus()
+        {
+            var icons = new FakeIconResolver();
+            var status = new FakeGitStatusResolver { Status = GitStatus.Added };
+            var root = new FileSystemItem(_tempRoot, isDirectory: true, iconResolver: icons, gitStatusResolver: status);
+            root.EnsureChildrenLoaded();
+
+            File.WriteAllText(Path.Combine(_tempRoot, "new.txt"), "x");
+            root.RefreshChildren();
+
+            FileSystemItem added = root.Children.Single();
+            Assert.AreEqual(FakeIconResolver.FileIcon, added.Icon.Id);
+            Assert.AreEqual(GitStatus.Added, added.GitStatus);
+        }
+
+        [TestMethod]
+        public void RefreshGitStatusTree_UpdatesSelfAndEveryLoadedDescendant()
+        {
+            Directory.CreateDirectory(Path.Combine(_tempRoot, "a"));
+            File.WriteAllText(Path.Combine(_tempRoot, "a", "inner.txt"), "x");
+            Directory.CreateDirectory(Path.Combine(_tempRoot, "unloaded"));
+            File.WriteAllText(Path.Combine(_tempRoot, "unloaded", "hidden.txt"), "x");
+
+            var status = new FakeGitStatusResolver { Status = GitStatus.Unmodified };
+            var root = new FileSystemItem(_tempRoot, isDirectory: true, gitStatusResolver: status);
+            root.EnsureChildrenLoaded();
+            root.Children.Single(c => c.Name == "a").EnsureChildrenLoaded();
+
+            status.Status = GitStatus.Conflicted;
+            root.RefreshGitStatusTree();
+
+            Assert.AreEqual(GitStatus.Conflicted, root.GitStatus);
+
+            foreach (FileSystemItem descendant in root.EnumerateLoadedDescendants())
+            {
+                Assert.AreEqual(GitStatus.Conflicted, descendant.GitStatus, descendant.Name);
+            }
+        }
+
+        [TestMethod]
+        public void RefreshGitStatus_WithoutAResolver_LeavesTheStatusAlone()
+        {
+            FileSystemItem root = CreateRoot();
+
+            root.RefreshGitStatusTree();
+
+            Assert.AreEqual(GitStatus.None, root.GitStatus);
+        }
+
+        private sealed class FakeIconResolver : IIconResolver
+        {
+            public const int FolderIcon = 1;
+            public const int FileIcon = 2;
+
+            private static readonly Guid Catalog = new Guid("2d3b1f0c-6c1e-4a0e-9f4a-1a1a1a1a1a1a");
+
+            public List<string> RequestedNames { get; } = new List<string>();
+
+            public ImageMoniker GetIcon(string fullPath, string name, bool isDirectory)
+            {
+                RequestedNames.Add(name);
+
+                return new ImageMoniker
+                {
+                    Guid = Catalog,
+                    Id = isDirectory ? FolderIcon : FileIcon,
+                };
+            }
+        }
+
+        private sealed class FakeGitStatusResolver : IGitStatusResolver
+        {
+            public GitStatus Status { get; set; }
+
+            public GitStatus GetStatus(string fullPath, bool isDirectory) => Status;
         }
     }
 }

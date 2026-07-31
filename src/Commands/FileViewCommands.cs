@@ -176,6 +176,24 @@ namespace FileView
         }
     }
 
+    [Command(PackageIds.ShowAllFilesCommand)]
+    internal sealed class ShowAllFilesCommand : BaseCommand<ShowAllFilesCommand>
+    {
+        protected override void BeforeQueryStatus(EventArgs e)
+        {
+            FileViewControl? control = FileViewCommandHelpers.Control;
+            Command.Enabled = control is { HasItems: true };
+            Command.Checked = control?.ShowAllFiles == true;
+        }
+
+        protected override async Task ExecuteAsync(OleMenuCmdEventArgs e)
+        {
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+
+            FileViewCommandHelpers.Control?.ToggleShowAllFiles();
+        }
+    }
+
     [Command(PackageIds.RemoveFolderCommand)]
     internal sealed class RemoveFolderCommand : BaseCommand<RemoveFolderCommand>
     {

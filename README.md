@@ -13,12 +13,11 @@ or get the latest CI build from [Open VSIX Gallery][vsixgallery].
 
 ----------------------------------------------
 
-**Your project is more than the files in your solution.** READMEs, docs,
-scripts, CI workflows, Dockerfiles, config - they all live in your repo,
-and none of them show up in Solution Explorer.
-
-File View puts the whole thing one click away, without leaving Visual
-Studio and without alt-tabbing to File Explorer.
+**Browse and manage the complete repository without leaving your Visual Studio
+solution.** Keep the logical project structure in Solution Explorer while File
+View gives you the physical Git repository beside it - including READMEs, docs,
+scripts, CI workflows, Dockerfiles, and configuration that are not part of a
+project.
 
 ![File View](art/fileview-window.png)
 
@@ -81,6 +80,12 @@ through anyway - `node_modules`, `bin`, `obj`, `packages`, and the `.git`
 directory - so it stays instant even on a large repository. Clearing the
 search puts the tree back the way you had it.
 
+Files excluded by `.gitignore` are hidden by default. Click **Show All Files**
+in the toolbar to reveal them as dimmed entries, then click it again to return
+to the focused repository view. Git evaluates the ignore rules, so nested
+`.gitignore` files and negated patterns behave exactly as they do on the
+command line.
+
 ## Do the obvious things with a right-click
 
 Open a file in the editor, reveal it in File Explorer, open it in VS Code,
@@ -134,9 +139,10 @@ a plus for new ones, a checkmark for edited ones, and a conflict badge
 during a merge. Names are colour coded to match: green for new and
 untracked, amber for edited, red for conflicts. Folders inherit the
 strongest state of anything inside them, so you can spot the changed
-corner of the tree without expanding it. Ignored files stay dimmed and
-carry no glyph. Everything refreshes when files change on disk or you
-save a document, and folders outside a repository are left alone.
+corner of the tree without expanding it. Ignored files are hidden unless
+**Show All Files** is enabled, when they appear dimmed without a glyph.
+Everything refreshes when files change on disk or you save a document, and
+folders outside a repository are left alone.
 
 ## Always current, always at home
 
@@ -152,8 +158,8 @@ with the IDE.
 3. Choose **View > File View**.
 
 That's it. Click **Add Folder** in the toolbar whenever you want another
-root in the tree, **Refresh** to reload from disk, and **Collapse All** to
-collapse every expanded folder.
+root in the tree, **Show All Files** to include ignored files, **Refresh** to
+reload from disk, and **Collapse All** to collapse every expanded folder.
 
 ## Get involved
 

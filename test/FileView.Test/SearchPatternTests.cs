@@ -89,5 +89,50 @@ namespace FileView.Test
             Assert.IsTrue(pattern.IsMatch("a+bc", "a+bc"));
             Assert.IsFalse(pattern.IsMatch("aab", "aab"));
         }
+
+        [TestMethod]
+        public void SurroundingWhitespaceIsIgnored()
+        {
+            SearchPattern pattern = SearchPattern.Create("  widget  ", matchCase: false);
+
+            Assert.IsTrue(pattern.IsMatch("MyWidget.cs", "src/MyWidget.cs"));
+        }
+
+        [TestMethod]
+        public void PathGlob_TrailingDoubleStar_MatchesTheWholeSubtree()
+        {
+            SearchPattern pattern = SearchPattern.Create("src/**", matchCase: false);
+
+            Assert.IsTrue(pattern.IsMatch("Widget.cs", "src/Widget.cs"));
+            Assert.IsTrue(pattern.IsMatch("Widget.cs", "src/a/b/Widget.cs"));
+            Assert.IsFalse(pattern.IsMatch("Widget.cs", "test/Widget.cs"));
+        }
+
+        [TestMethod]
+        public void PathGlob_QuestionMarkDoesNotCrossFolders()
+        {
+            SearchPattern pattern = SearchPattern.Create("s?c/*.cs", matchCase: false);
+
+            Assert.IsTrue(pattern.IsMatch("Widget.cs", "src/Widget.cs"));
+            Assert.IsFalse(pattern.IsMatch("Widget.cs", "s/c/Widget.cs"));
+        }
+
+        [TestMethod]
+        public void PathGlob_MatchCase_IsHonored()
+        {
+            SearchPattern pattern = SearchPattern.Create("Src/*.cs", matchCase: true);
+
+            Assert.IsTrue(pattern.IsMatch("Widget.cs", "Src/Widget.cs"));
+            Assert.IsFalse(pattern.IsMatch("Widget.cs", "src/Widget.cs"));
+        }
+
+        [TestMethod]
+        public void PathQuery_IsMatchedAgainstThePathEvenWhenTheNameWouldMatch()
+        {
+            SearchPattern pattern = SearchPattern.Create("src/Widget.cs", matchCase: false);
+
+            Assert.IsTrue(pattern.MatchesPath);
+            Assert.IsFalse(pattern.IsMatch("src/Widget.cs", string.Empty), "An empty candidate never matches.");
+        }
     }
 }

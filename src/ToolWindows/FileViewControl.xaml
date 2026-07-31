@@ -146,7 +146,7 @@
 
     <HierarchicalDataTemplate DataType="{x:Type models:FileSystemItem}"
                               ItemsSource="{Binding Children}">
-      <Grid Margin="0,1" HorizontalAlignment="Stretch">
+      <Grid x:Name="ItemContent" Margin="0,1" HorizontalAlignment="Stretch">
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="Auto" />
           <ColumnDefinition Width="Auto" />
@@ -190,7 +190,7 @@
           <Setter TargetName="GitGlyph" Property="Visibility" Value="Visible" />
         </DataTrigger>
         <DataTrigger Binding="{Binding GitStatus}" Value="Ignored">
-          <Setter TargetName="NameLabel" Property="Opacity" Value="0.55" />
+          <Setter TargetName="ItemContent" Property="Opacity" Value="0.55" />
           <Setter TargetName="GitGlyph" Property="Visibility" Value="Hidden" />
         </DataTrigger>
         <DataTrigger Binding="{Binding GitStatus}" Value="Untracked">

@@ -164,6 +164,80 @@ namespace FileView.Test
             Assert.AreEqual(@"C:\repo" + Path.DirectorySeparatorChar, once);
         }
 
+        [TestMethod]
+        public void EnsureTrailingSeparator_ForwardSlash_IsAccepted()
+        {
+            Assert.AreEqual("C:/repo/", PathHelper.EnsureTrailingSeparator("C:/repo/"));
+        }
+
+        [TestMethod]
+        public void TrimTrailingSeparator_RemovesRepeatedAndMixedSeparators()
+        {
+            Assert.AreEqual(@"C:\repo", PathHelper.TrimTrailingSeparator(@"C:\repo\\"));
+            Assert.AreEqual(@"C:\repo", PathHelper.TrimTrailingSeparator(@"C:\repo/"));
+            Assert.AreEqual(@"C:\repo", PathHelper.TrimTrailingSeparator(@"C:\repo"));
+            Assert.AreEqual(string.Empty, PathHelper.TrimTrailingSeparator(string.Empty));
+        }
+
+        [TestMethod]
+        public void GetLeafName_DriveRoot_ReturnsTheDrive()
+        {
+            // Path.GetFileName of a drive is empty, so the trimmed path stands in for the name.
+            Assert.AreEqual("C:", PathHelper.GetLeafName(@"C:\"));
+        }
+
+        [TestMethod]
+        public void GetLeafName_BareName_IsReturnedAsIs()
+        {
+            Assert.AreEqual("file.txt", PathHelper.GetLeafName("file.txt"));
+        }
+
+        [TestMethod]
+        public void GetRelativePath_TrailingSeparatorOnEither_IsIgnored()
+        {
+            Assert.AreEqual(".", PathHelper.GetRelativePath(@"C:\repo\", @"C:\repo"));
+            Assert.AreEqual(".", PathHelper.GetRelativePath(@"C:\repo", @"C:\repo\"));
+        }
+
+        [TestMethod]
+        public void GetRelativePath_IsCaseInsensitive()
+        {
+            Assert.AreEqual("src", PathHelper.GetRelativePath(@"C:\Repo", @"c:\repo\src"));
+        }
+
+        [TestMethod]
+        public void GetUniqueNewPath_ExtensionlessCandidate_AppendsNumber()
+        {
+            File.WriteAllText(Path.Combine(_tempRoot, "LICENSE"), string.Empty);
+
+            Assert.AreEqual(
+                Path.Combine(_tempRoot, "LICENSE2"),
+                PathHelper.GetUniqueNewPath(_tempRoot, "LICENSE"));
+        }
+
+        [TestMethod]
+        public void GetUniqueNewPath_DottedName_KeepsOnlyTheLastSegmentAsExtension()
+        {
+            File.WriteAllText(Path.Combine(_tempRoot, "a.b.txt"), string.Empty);
+
+            Assert.AreEqual(
+                Path.Combine(_tempRoot, "a.b2.txt"),
+                PathHelper.GetUniqueNewPath(_tempRoot, "a.b.txt"));
+        }
+
+        [TestMethod]
+        public void IsValidName_TrimsBeforeValidating()
+        {
+            Assert.IsTrue(PathHelper.IsValidName("  readme.md  ", out string? error), error);
+        }
+
+        [TestMethod]
+        public void IsValidName_ReservedNameWithExtension_IsRejected()
+        {
+            Assert.IsFalse(PathHelper.IsValidName("COM1.txt", out _));
+            Assert.IsTrue(PathHelper.IsValidName("COM10.txt", out _), "Only COM1 to COM9 are reserved.");
+        }
+
         [DataTestMethod]
         [DataRow("readme.md")]
         [DataRow("My File.txt")]

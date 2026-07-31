@@ -68,13 +68,14 @@ namespace FileView.Services
                     IncludeSubdirectories = true,
                     InternalBufferSize = BufferSize,
 
-                    // Only names matter to a file tree. Watching LastWrite would refresh a
-                    // directory on every file save for no visible benefit.
-                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName
+                    // Names normally drive the tree. LastWrite is included only so the Changed
+                    // handler can refresh Git status when a .gitignore file changes externally.
+                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite
                 };
 
                 watcher.Created += OnChanged;
                 watcher.Deleted += OnChanged;
+                watcher.Changed += OnFileChanged;
                 watcher.Renamed += OnRenamed;
                 watcher.Error += OnError;
                 watcher.EnableRaisingEvents = true;
@@ -102,6 +103,7 @@ namespace FileView.Services
                 watcher.EnableRaisingEvents = false;
                 watcher.Created -= OnChanged;
                 watcher.Deleted -= OnChanged;
+                watcher.Changed -= OnFileChanged;
                 watcher.Renamed -= OnRenamed;
                 watcher.Error -= OnError;
                 watcher.Dispose();
@@ -115,6 +117,14 @@ namespace FileView.Services
         private void OnChanged(object sender, FileSystemEventArgs e)
         {
             QueueRefresh(Path.GetDirectoryName(e.FullPath));
+        }
+
+        private void OnFileChanged(object sender, FileSystemEventArgs e)
+        {
+            if (string.Equals(Path.GetFileName(e.FullPath), ".gitignore", StringComparison.OrdinalIgnoreCase))
+            {
+                QueueRefresh(Path.GetDirectoryName(e.FullPath));
+            }
         }
 
         private void OnRenamed(object sender, RenamedEventArgs e)

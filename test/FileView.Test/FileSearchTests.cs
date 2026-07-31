@@ -129,7 +129,6 @@ namespace FileView.Test
         }
 
         [TestMethod]
-        [ExpectedException(typeof(OperationCanceledException))]
         public void Find_CancelledToken_Throws()
         {
             CreateFile("widget.cs");
@@ -137,7 +136,9 @@ namespace FileView.Test
             using (var cts = new CancellationTokenSource())
             {
                 cts.Cancel();
-                FileSearch.Find(new[] { _tempRoot }, "widget", matchCase: false, FileSearch.DefaultMaxResults, cts.Token);
+
+                Assert.ThrowsException<OperationCanceledException>(() =>
+                    FileSearch.Find(new[] { _tempRoot }, "widget", matchCase: false, FileSearch.DefaultMaxResults, cts.Token));
             }
         }
 
@@ -299,6 +300,72 @@ namespace FileView.Test
 
             Assert.AreEqual(0, visible.Count);
             Assert.AreEqual(0, expand.Count);
+        }
+
+        [TestMethod]
+        public void BuildVisibility_MatchIsTheRoot_IsVisibleButNotExpanded()
+        {
+            FileSearch.BuildVisibility(
+                new[] { _tempRoot },
+                new[] { _tempRoot },
+                out HashSet<string> visible,
+                out HashSet<string> expand);
+
+            Assert.IsTrue(visible.Contains(_tempRoot));
+            Assert.IsFalse(expand.Contains(_tempRoot), "A matching root does not have to be expanded for itself.");
+        }
+
+        [TestMethod]
+        public void Find_NullRoots_ReturnsEmpty()
+        {
+            Assert.AreEqual(0, FileSearch.Find(null!, "widget", matchCase: false).Count);
+        }
+
+        [TestMethod]
+        public void Find_NonPositiveMaxResults_ReturnsEmpty()
+        {
+            CreateFile("widget.cs");
+
+            Assert.AreEqual(0, FileSearch.Find(new[] { _tempRoot }, "widget", matchCase: false, maxResults: 0).Count);
+        }
+
+        [TestMethod]
+        public void Find_MissingRoot_IsSkipped()
+        {
+            string expected = CreateFile("widget.cs");
+
+            IReadOnlyList<string> matches = FileSearch.Find(
+                new[] { Path.Combine(_tempRoot, "gone"), _tempRoot },
+                "widget",
+                matchCase: false);
+
+            CollectionAssert.AreEqual(new[] { expected }, matches.ToList());
+        }
+
+        [TestMethod]
+        public void Find_BlankRootEntries_AreIgnored()
+        {
+            string expected = CreateFile("widget.cs");
+
+            IReadOnlyList<string> matches = FileSearch.Find(
+                new[] { string.Empty, _tempRoot },
+                "widget",
+                matchCase: false);
+
+            CollectionAssert.AreEqual(new[] { expected }, matches.ToList());
+        }
+
+        [TestMethod]
+        public void Find_NestedRootInsideAnotherRoot_DoesNotReportDuplicates()
+        {
+            string expected = CreateFile(Path.Combine("a", "widget.cs"));
+
+            IReadOnlyList<string> matches = FileSearch.Find(
+                new[] { _tempRoot, Path.Combine(_tempRoot, "a") },
+                "widget",
+                matchCase: false);
+
+            CollectionAssert.AreEqual(new[] { expected }, matches.ToList());
         }
     }
 }
