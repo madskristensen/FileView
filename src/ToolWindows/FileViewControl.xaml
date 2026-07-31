@@ -32,7 +32,7 @@
                     HorizontalAlignment="Center"
                     VerticalAlignment="Center"
                     Data="M 1 0 L 5 4 L 1 8 Z"
-                    Fill="{DynamicResource {x:Static platformUI:EnvironmentColors.ToolWindowTextBrushKey}}"
+                    Fill="{TemplateBinding Foreground}"
                     Opacity="0.7" />
             </Border>
             <ControlTemplate.Triggers>
@@ -78,6 +78,7 @@
                       Background="{TemplateBinding Background}"
                       BorderBrush="{TemplateBinding BorderBrush}"
                       BorderThickness="{TemplateBinding BorderThickness}"
+                      CornerRadius="3"
                       SnapsToDevicePixels="True" />
 
               <ToggleButton x:Name="Expander"
@@ -118,25 +119,49 @@
               </Trigger>
               <DataTrigger Binding="{Binding IsMultiSelected}" Value="True">
                 <Setter TargetName="Bd" Property="Background"
-                        Value="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}" />
+                        Value="{DynamicResource {x:Static platformUI:TreeViewColors.SelectedItemInactiveBrushKey}}" />
+                <Setter TargetName="Expander" Property="Foreground"
+                        Value="{DynamicResource {x:Static platformUI:TreeViewColors.SelectedItemInactiveGlyphBrushKey}}" />
                 <Setter Property="Foreground"
-                        Value="{DynamicResource {x:Static SystemColors.HighlightTextBrushKey}}" />
+                        Value="{DynamicResource {x:Static platformUI:TreeViewColors.SelectedItemInactiveTextBrushKey}}" />
               </DataTrigger>
               <Trigger Property="IsSelected" Value="True">
                 <Setter TargetName="Bd" Property="Background"
-                        Value="{DynamicResource {x:Static platformUI:EnvironmentColors.CommandBarSelectedBrushKey}}" />
+                        Value="{DynamicResource {x:Static platformUI:TreeViewColors.SelectedItemInactiveBrushKey}}" />
+                <Setter TargetName="Expander" Property="Foreground"
+                        Value="{DynamicResource {x:Static platformUI:TreeViewColors.SelectedItemInactiveGlyphBrushKey}}" />
                 <Setter Property="Foreground"
-                        Value="{DynamicResource {x:Static platformUI:EnvironmentColors.CommandBarTextSelectedBrushKey}}" />
+                        Value="{DynamicResource {x:Static platformUI:TreeViewColors.SelectedItemInactiveTextBrushKey}}" />
               </Trigger>
+              <MultiDataTrigger>
+                <MultiDataTrigger.Conditions>
+                  <Condition Binding="{Binding IsMultiSelected}" Value="True" />
+                  <Condition Binding="{Binding IsKeyboardFocusWithin, RelativeSource={RelativeSource FindAncestor, AncestorType={x:Type TreeView}}}" Value="True" />
+                </MultiDataTrigger.Conditions>
+                <Setter TargetName="Bd" Property="Background"
+                        Value="{DynamicResource {x:Static platformUI:TreeViewColors.SelectedItemActiveBrushKey}}" />
+                <Setter TargetName="Bd" Property="BorderBrush"
+                        Value="{DynamicResource {x:Static platformUI:TreeViewColors.FocusVisualBorderBrushKey}}" />
+                <Setter TargetName="Bd" Property="BorderThickness" Value="2,0,0,0" />
+                <Setter TargetName="Expander" Property="Foreground"
+                        Value="{DynamicResource {x:Static platformUI:TreeViewColors.SelectedItemActiveGlyphBrushKey}}" />
+                <Setter Property="Foreground"
+                        Value="{DynamicResource {x:Static platformUI:TreeViewColors.SelectedItemActiveTextBrushKey}}" />
+              </MultiDataTrigger>
               <MultiTrigger>
                 <MultiTrigger.Conditions>
                   <Condition Property="IsSelected" Value="True" />
                   <Condition Property="IsSelectionActive" Value="True" />
                 </MultiTrigger.Conditions>
                 <Setter TargetName="Bd" Property="Background"
-                        Value="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}" />
+                        Value="{DynamicResource {x:Static platformUI:TreeViewColors.SelectedItemActiveBrushKey}}" />
+                <Setter TargetName="Bd" Property="BorderBrush"
+                        Value="{DynamicResource {x:Static platformUI:TreeViewColors.FocusVisualBorderBrushKey}}" />
+                <Setter TargetName="Bd" Property="BorderThickness" Value="2,0,0,0" />
+                <Setter TargetName="Expander" Property="Foreground"
+                        Value="{DynamicResource {x:Static platformUI:TreeViewColors.SelectedItemActiveGlyphBrushKey}}" />
                 <Setter Property="Foreground"
-                        Value="{DynamicResource {x:Static SystemColors.HighlightTextBrushKey}}" />
+                        Value="{DynamicResource {x:Static platformUI:TreeViewColors.SelectedItemActiveTextBrushKey}}" />
               </MultiTrigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
