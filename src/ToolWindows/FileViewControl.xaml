@@ -186,8 +186,8 @@
           <ColumnDefinition Width="Auto" />
           <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
-        <!-- Collapsed outside a repository so no gutter is reserved, hidden for ignored items
-             so they still line up with their siblings. -->
+        <!-- Collapsed outside a repository. Inside a repo the gutter is reserved (Hidden) up
+             front so status icons can appear later without shifting the row. -->
         <imaging:CrispImage x:Name="GitGlyph"
                             Grid.Column="0"
                             Width="16"
@@ -220,6 +220,9 @@
                  LostKeyboardFocus="OnNameEditorLostKeyboardFocus" />
       </Grid>
       <HierarchicalDataTemplate.Triggers>
+        <DataTrigger Binding="{Binding ShowsGitStatusGutter}" Value="True">
+          <Setter TargetName="GitGlyph" Property="Visibility" Value="Hidden" />
+        </DataTrigger>
         <DataTrigger Binding="{Binding GitStatus}" Value="Unmodified">
           <Setter TargetName="GitGlyph" Property="Moniker" Value="{x:Static catalog:KnownMonikers.CheckedInNode}" />
           <Setter TargetName="GitGlyph" Property="Visibility" Value="Visible" />

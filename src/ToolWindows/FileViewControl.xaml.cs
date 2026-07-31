@@ -238,7 +238,7 @@ namespace FileView.ToolWindows
 
                 foreach (RootLoadData root in roots)
                 {
-                    var item = CreateRootItem(root.Path, root.IsAdditionalRoot);
+                    var item = CreateRootItem(root.Path, root.IsAdditionalRoot, root.ShowsGitStatusGutter);
                     item.EnsureChildrenLoaded(root.Entries);
                     item.IsExpanded = true;
                     _roots.Add(item);
@@ -284,7 +284,11 @@ namespace FileView.ToolWindows
             try
             {
                 return await Task.Run(
-                    () => new RootLoadData(path, isAdditionalRoot, DirectoryScanner.Scan(path)),
+                    () => new RootLoadData(
+                        path,
+                        isAdditionalRoot,
+                        DirectoryScanner.Scan(path),
+                        showsGitStatusGutter: RootPathResolver.FindGitRoot(path) != null),
                     cancellationToken);
             }
             finally
@@ -1054,11 +1058,15 @@ namespace FileView.ToolWindows
                 return;
             }
 
-            IReadOnlyList<DirectoryEntry> entries = await Task.Run(() => DirectoryScanner.Scan(absolute));
+            (IReadOnlyList<DirectoryEntry> entries, bool showsGitStatusGutter) = await Task.Run(() =>
+            (
+                DirectoryScanner.Scan(absolute),
+                RootPathResolver.FindGitRoot(absolute) != null
+            ));
             await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
 
             _additionalAbsoluteRoots.Add(absolute);
-            var item = CreateRootItem(absolute, isAdditionalRoot: true);
+            var item = CreateRootItem(absolute, isAdditionalRoot: true, showsGitStatusGutter);
             item.EnsureChildrenLoaded(entries);
             item.IsExpanded = true;
             _roots.Add(item);
@@ -1101,7 +1109,7 @@ namespace FileView.ToolWindows
             });
         }
 
-        private FileSystemItem CreateRootItem(string path, bool isAdditionalRoot)
+        private FileSystemItem CreateRootItem(string path, bool isAdditionalRoot, bool showsGitStatusGutter)
         {
             ThreadHelper.ThrowIfNotOnUIThread();
 
@@ -1112,7 +1120,8 @@ namespace FileView.ToolWindows
                 isAdditionalRoot: isAdditionalRoot,
                 iconResolver: IconProvider.Instance,
                 gitStatusResolver: GitStatusService.Instance,
-                loadChildrenSynchronouslyOnExpand: false);
+                loadChildrenSynchronouslyOnExpand: false,
+                showsGitStatusGutter: showsGitStatusGutter);
 
             item.SetShowIgnoredFiles(_showAllFiles);
             item.Icon = isAdditionalRoot
@@ -1175,11 +1184,16 @@ namespace FileView.ToolWindows
 
         private sealed class RootLoadData
         {
-            public RootLoadData(string path, bool isAdditionalRoot, IReadOnlyList<DirectoryEntry> entries)
+            public RootLoadData(
+                string path,
+                bool isAdditionalRoot,
+                IReadOnlyList<DirectoryEntry> entries,
+                bool showsGitStatusGutter)
             {
                 Path = path;
                 IsAdditionalRoot = isAdditionalRoot;
                 Entries = entries;
+                ShowsGitStatusGutter = showsGitStatusGutter;
             }
 
             public string Path { get; }
@@ -1187,6 +1201,8 @@ namespace FileView.ToolWindows
             public bool IsAdditionalRoot { get; }
 
             public IReadOnlyList<DirectoryEntry> Entries { get; }
+
+            public bool ShowsGitStatusGutter { get; }
         }
 
         private void DisposeWatcher()

@@ -13,6 +13,7 @@ namespace FileView.Models
         private readonly IIconResolver? _iconResolver;
         private readonly IGitStatusResolver? _gitStatusResolver;
         private readonly bool _loadChildrenSynchronouslyOnExpand;
+        private readonly bool _showsGitStatusGutter;
         private bool _isExpanded;
         private bool _isSelected;
         private bool _isMultiSelected;
@@ -38,7 +39,8 @@ namespace FileView.Models
             bool isAdditionalRoot = false,
             IIconResolver? iconResolver = null,
             IGitStatusResolver? gitStatusResolver = null,
-            bool loadChildrenSynchronouslyOnExpand = true)
+            bool loadChildrenSynchronouslyOnExpand = true,
+            bool showsGitStatusGutter = false)
         {
             FullPath = fullPath;
             IsDirectory = isDirectory;
@@ -47,6 +49,7 @@ namespace FileView.Models
             _iconResolver = iconResolver;
             _gitStatusResolver = gitStatusResolver;
             _loadChildrenSynchronouslyOnExpand = loadChildrenSynchronouslyOnExpand;
+            _showsGitStatusGutter = showsGitStatusGutter;
             _name = PathHelper.GetLeafName(fullPath);
 
             if (isDirectory)
@@ -66,6 +69,12 @@ namespace FileView.Models
         public FileSystemItem? Parent { get; }
         public bool IsAdditionalRoot { get; }
         public bool IsRoot => Parent is null;
+
+        /// <summary>
+        /// True when this node lives under a Git repository. The tree reserves glyph space up
+        /// front so applying status later does not shift row content sideways.
+        /// </summary>
+        public bool ShowsGitStatusGutter => _showsGitStatusGutter;
 
         public string Name
         {
@@ -460,7 +469,8 @@ namespace FileView.Models
                 isAdditionalRoot: false,
                 iconResolver: _iconResolver,
                 gitStatusResolver: _gitStatusResolver,
-                loadChildrenSynchronouslyOnExpand: _loadChildrenSynchronouslyOnExpand);
+                loadChildrenSynchronouslyOnExpand: _loadChildrenSynchronouslyOnExpand,
+                showsGitStatusGutter: _showsGitStatusGutter);
 
             item.SetShowIgnoredFiles(_showIgnoredFiles);
 

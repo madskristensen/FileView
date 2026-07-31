@@ -545,6 +545,34 @@ namespace FileView.Test
         }
 
         [TestMethod]
+        public void ShowsGitStatusGutter_DefaultsToFalseOutsideARepository()
+        {
+            FileSystemItem root = CreateRoot();
+
+            Assert.IsFalse(root.ShowsGitStatusGutter);
+        }
+
+        [TestMethod]
+        public void ShowsGitStatusGutter_IsInheritedByChildren()
+        {
+            File.WriteAllText(Path.Combine(_tempRoot, "a.txt"), "x");
+            Directory.CreateDirectory(Path.Combine(_tempRoot, "sub"));
+
+            var root = new FileSystemItem(_tempRoot, isDirectory: true, showsGitStatusGutter: true);
+            root.EnsureChildrenLoaded();
+
+            Assert.IsTrue(root.ShowsGitStatusGutter);
+            Assert.IsTrue(root.Children.All(child => child.ShowsGitStatusGutter));
+
+            FileSystemItem sub = root.Children.Single(c => c.IsDirectory);
+            sub.EnsureChildrenLoaded();
+            File.WriteAllText(Path.Combine(_tempRoot, "sub", "nested.txt"), "x");
+            sub.RefreshChildren();
+
+            Assert.IsTrue(sub.Children.Single().ShowsGitStatusGutter);
+        }
+
+        [TestMethod]
         public void Children_AreCreatedWithTheStatusFromTheResolver()
         {
             File.WriteAllText(Path.Combine(_tempRoot, "a.txt"), "x");
