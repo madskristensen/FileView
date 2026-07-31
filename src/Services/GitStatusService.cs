@@ -111,37 +111,42 @@ namespace FileView.Services
             _repositories = Array.Empty<Repository>();
         }
 
-        private static async Task<IReadOnlyList<Repository>> LoadAsync(
+        private static Task<IReadOnlyList<Repository>> LoadAsync(
             IReadOnlyList<string> rootPaths,
             CancellationToken cancellationToken)
         {
-            string[] gitRoots = await Task.Run(() =>
+            // JoinableTaskFactory resumes after await on the UI thread. Git process IO and
+            // porcelain parsing must stay off that thread or solution load freezes on large repos.
+            return Task.Run(() => LoadOffUIAsync(rootPaths, cancellationToken), cancellationToken);
+        }
+
+        private static async Task<IReadOnlyList<Repository>> LoadOffUIAsync(
+            IReadOnlyList<string> rootPaths,
+            CancellationToken cancellationToken)
+        {
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var gitRoots = new List<string>();
+
+            foreach (string rootPath in rootPaths)
             {
-                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                var roots = new List<string>();
+                cancellationToken.ThrowIfCancellationRequested();
 
-                foreach (string rootPath in rootPaths)
+                string? gitRoot = RootPathResolver.FindGitRoot(rootPath);
+                if (gitRoot != null && seen.Add(gitRoot))
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-
-                    string? gitRoot = RootPathResolver.FindGitRoot(rootPath);
-                    if (gitRoot != null && seen.Add(gitRoot))
-                    {
-                        roots.Add(gitRoot);
-                    }
+                    gitRoots.Add(gitRoot);
                 }
-
-                return roots.ToArray();
-            }, cancellationToken);
+            }
 
             using (var gate = new SemaphoreSlim(4))
             {
                 Task<Repository?>[] tasks = gitRoots.Select(async gitRoot =>
                 {
-                    await gate.WaitAsync(cancellationToken);
+                    await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
                     try
                     {
-                        string? output = await RunGitStatusAsync(gitRoot, cancellationToken);
+                        string? output = await RunGitStatusAsync(gitRoot, cancellationToken)
+                            .ConfigureAwait(false);
                         if (output is null)
                         {
                             return null;
@@ -160,7 +165,7 @@ namespace FileView.Services
                     }
                 }).ToArray();
 
-                Repository?[] repositories = await Task.WhenAll(tasks);
+                Repository?[] repositories = await Task.WhenAll(tasks).ConfigureAwait(false);
                 return repositories.Where(repository => repository != null).Cast<Repository>().ToList();
             }
         }
@@ -213,7 +218,8 @@ namespace FileView.Services
                         using (var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
                         {
                             Task timeoutTask = Task.Delay(ProcessTimeout, timeoutCts.Token);
-                            Task completed = await Task.WhenAny(exited.Task, timeoutTask);
+                            Task completed = await Task.WhenAny(exited.Task, timeoutTask)
+                                .ConfigureAwait(false);
 
                             if (!ReferenceEquals(completed, exited.Task))
                             {
@@ -225,20 +231,20 @@ namespace FileView.Services
                                 }
                                 catch (Exception ex)
                                 {
-                                    await ex.LogAsync();
+                                    await ex.LogAsync().ConfigureAwait(false);
                                 }
 
                                 if (killed)
                                 {
-                                    await exited.Task;
+                                    await exited.Task.ConfigureAwait(false);
 
                                     try
                                     {
-                                        await Task.WhenAll(outputTask, errorTask);
+                                        await Task.WhenAll(outputTask, errorTask).ConfigureAwait(false);
                                     }
                                     catch (Exception ex)
                                     {
-                                        await ex.LogAsync();
+                                        await ex.LogAsync().ConfigureAwait(false);
                                     }
                                 }
 
@@ -249,15 +255,17 @@ namespace FileView.Services
                             timeoutCts.Cancel();
                         }
 
-                        string output = await outputTask;
-                        string error = await errorTask;
+                        string output = await outputTask.ConfigureAwait(false);
+                        string error = await errorTask.ConfigureAwait(false);
                         if (process.ExitCode == 0)
                         {
                             return output;
                         }
 
                         await new InvalidOperationException(
-                            $"git status exited with {process.ExitCode} in '{workingDirectory}'. {error.Trim()}").LogAsync();
+                            $"git status exited with {process.ExitCode} in '{workingDirectory}'. {error.Trim()}")
+                            .LogAsync()
+                            .ConfigureAwait(false);
 
                         return null;
                     }
@@ -274,7 +282,7 @@ namespace FileView.Services
             catch (Exception ex)
             {
                 // Git may not be installed or on PATH; colouring is simply unavailable then.
-                await ex.LogAsync();
+                await ex.LogAsync().ConfigureAwait(false);
                 return null;
             }
         }

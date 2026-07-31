@@ -198,6 +198,7 @@ namespace FileView.ToolWindows
             ThreadHelper.ThrowIfNotOnUIThread();
 
             CancelRootLoad();
+            CancelGitStatusRefresh();
             DisposeWatcher();
             _baseRootPath = rootPath;
             _preSearchExpanded = null;
@@ -326,6 +327,7 @@ namespace FileView.ToolWindows
         internal void Clear()
         {
             CancelRootLoad();
+            CancelGitStatusRefresh();
             DisposeWatcher();
             ResetSelection();
             _roots.Clear();
@@ -333,6 +335,7 @@ namespace FileView.ToolWindows
             _baseRootPath = null;
             _rightClickedNode = null;
             _preSearchExpanded = null;
+            GitStatusService.Instance.Clear();
             UpdateEmptyState();
         }
 
